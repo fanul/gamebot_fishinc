@@ -94,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Nonaktifkan HUD overlay transparan di atas layar game",
     )
     parser.add_argument(
+        "--show-next-day",
+        action="store_true",
+        help="Langsung tampilkan penanda crosshair posisi tombol Next Day saat startup (toggle via F11)",
+    )
+    parser.add_argument(
         "--no-ocr",
         action="store_true",
         help="Nonaktifkan pembacaan telemetri layar via Windows OCR",
@@ -168,6 +173,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         global_space=bool(args.global_space),
         overlay_enabled=not args.no_overlay,
         ocr_enabled=not args.no_ocr,
+        show_next_day_marker=bool(args.show_next_day),
     )
 
     state = BotStateStore(config=config, config_repo=repo, options=options)

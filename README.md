@@ -40,6 +40,7 @@ Overlay transparan (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_N
 | **`SPACE`** | **Toggle ON / OFF bot** (otomatis mencegah Space bocor ke game) |
 | **`F6`** | Tampilkan / sembunyikan **HUD Overlay Transparan** |
 | **`F7`** | Kunci koordinat tombol **Next Day** di posisi kursor saat ini (relatif terhadap jendela game) |
+| **`F11`** | Toggle **Show Posisi Next Day** (menampilkan crosshair target transparan di koordinat tombol Next Day: hijau = aktif OCR/Pin F7, kuning = default, merah = nonaktif) |
 | **`F8`** | Kunci koordinat spot memancing di posisi kursor saat ini |
 | **`F9`** | Lepas kunci spot memancing (mode auto-kursor saat tekan `SPACE`) |
 | **`F1` / `F2`** | Kurangi / tambah **Bite Delay** (`-0.1s` / `+0.1s`) |
@@ -58,6 +59,7 @@ python bot.py --bite 1.0 --hold 3.0 --quota 4 --summary-delay 1.2 --next-day-del
 - `--next-day-delay S` : Jeda transisi setelah klik Next Day (default `1.0`)
 - `--no-next-day` : Matikan auto-klik Next Day
 - `--no-overlay` : Jalankan tanpa HUD Overlay
+- `--show-next-day` : Langsung tampilkan crosshair posisi Next Day saat startup (bisa toggle via `F11`)
 - `--no-ocr` : Matikan pembacaan OCR layar
 
 ## Arsitektur Enterprise (Hexagonal / Ports & Adapters)

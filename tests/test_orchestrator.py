@@ -135,6 +135,33 @@ class TestBotOrchestrator(unittest.TestCase):
         self.assertIn("2/4", rendered)
         self.assertIn("RAPID CLICK", rendered)
 
+    def test_f11_toggles_next_day_marker_and_status_descriptor(self) -> None:
+        from fishinc_bot.infrastructure.win32.next_day_marker import (
+            COLOR_ACTIVE,
+            COLOR_DEFAULT,
+            describe_next_day_status,
+        )
+
+        orch, state, _win, _mouse, _repo, _ov = self._create_orchestrator()
+        orch.refresh_game_window()
+
+        self.assertFalse(state.is_next_day_marker_visible())
+        label, color = describe_next_day_status(state.snapshot(Point(0, 0)))
+        self.assertIn("DEFAULT", label)
+        self.assertEqual(color, COLOR_DEFAULT)
+
+        orch.handle_action(HotkeyAction.TOGGLE_NEXT_DAY_MARKER)
+        self.assertTrue(state.is_next_day_marker_visible())
+        self.assertIn("SHOW:ON", AnsiDashboardRenderer(ansi_enabled=False).format_snapshot(state.snapshot(Point(0, 0))))
+
+        orch.handle_action(HotkeyAction.LOCK_NEXT_DAY)
+        label2, color2 = describe_next_day_status(state.snapshot(Point(0, 0)))
+        self.assertEqual(label2, "AKTIF [PIN F7]")
+        self.assertEqual(color2, COLOR_ACTIVE)
+
+        orch.handle_action(HotkeyAction.TOGGLE_NEXT_DAY_MARKER)
+        self.assertFalse(state.is_next_day_marker_visible())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 from fishinc_bot.infrastructure.win32.console import enable_ansi_console, enable_dpi_awareness
 from fishinc_bot.infrastructure.win32.hotkey_hook import Win32HotkeyListener
 from fishinc_bot.infrastructure.win32.mouse import Win32MouseAdapter
+from fishinc_bot.infrastructure.win32.next_day_marker import NextDayMarkerWindow
 from fishinc_bot.infrastructure.win32.ocr_telemetry import Win32OcrTelemetryAdapter
 from fishinc_bot.infrastructure.win32.overlay import TkHudOverlay
 from fishinc_bot.infrastructure.win32.window_manager import (
@@ -11,6 +12,7 @@ from fishinc_bot.infrastructure.win32.window_manager import (
 )
 
 __all__ = [
+    "NextDayMarkerWindow",
     "TkHudOverlay",
     "Win32HotkeyListener",
     "Win32MouseAdapter",

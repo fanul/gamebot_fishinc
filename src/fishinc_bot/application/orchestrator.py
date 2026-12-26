@@ -176,6 +176,12 @@ class BotOrchestrator:
             if self._overlay is not None:
                 self._overlay.set_visible(visible)
             self._state.set_message(f"HUD Overlay {'DITAMPILKAN' if visible else 'DISEMBUNYIKAN'} (F6).")
+        elif action == HotkeyAction.TOGGLE_NEXT_DAY_MARKER:
+            shown = self._state.toggle_next_day_marker()
+            pos, source = self._state.resolve_next_day_pos()
+            coord_txt = f"({pos.x}, {pos.y}) [{source}]" if pos else "belum tersedia"
+            state_txt = "DITAMPILKAN" if shown else "DISEMBUNYIKAN"
+            self._state.set_message(f"Penanda posisi Next Day {state_txt} (F11) -> {coord_txt}.")
         elif action == HotkeyAction.LOCK_NEXT_DAY:
             self.capture_next_day_spot()
         elif action == HotkeyAction.LOCK_SPOT:

@@ -1,4 +1,4 @@
-"""Always-on-top click-through tkinter HUD overlay showing live Fishing Inc telemetry."""
+"""Always-on-top click-through tkinter HUD overlay with live telemetry & fine-tuning keys."""
 
 from __future__ import annotations
 
@@ -9,18 +9,15 @@ from typing import Optional
 from fishinc_bot.domain.enums import ReelMode, ReelStatus
 from fishinc_bot.domain.models import BotSnapshot
 from fishinc_bot.domain.telemetry_parser import format_currency
-from fishinc_bot.infrastructure.win32.bindings import (
-    GWL_EXSTYLE,
-    WS_EX_LAYERED,
-    WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT,
-    user32,
+from fishinc_bot.infrastructure.win32.next_day_marker import (
+    NextDayMarkerWindow,
+    apply_click_through_style,
+    describe_next_day_status,
 )
 
 BG_DARK = "#0F172A"
 BG_CARD = "#1E293B"
+BG_KEYS = "#162033"
 FG_MUTED = "#94A3B8"
 FG_LIGHT = "#F8FAFC"
 ACCENT_GREEN = "#22C55E"
@@ -31,11 +28,11 @@ ACCENT_PURPLE = "#C084FC"
 
 
 class TkHudOverlay:
-    """Click-through transparent telemetry HUD anchored over the FishingInc window."""
+    """Click-through transparent telemetry HUD + Next Day target marker over FishingInc."""
 
     REFRESH_MS = 120
 
-    def __init__(self, enabled: bool = True, alpha: float = 0.88) -> None:
+    def __init__(self, enabled: bool = True, alpha: float = 0.89) -> None:
         self._enabled = enabled
         self._alpha = alpha
         self._lock = threading.Lock()
@@ -44,8 +41,10 @@ class TkHudOverlay:
         self._stop_flag = False
         self._thread: Optional[threading.Thread] = None
         self._root: Optional[tk.Tk] = None
+        self._marker: Optional[NextDayMarkerWindow] = None
         self._vars: dict[str, tk.StringVar] = {}
         self._badge: Optional[tk.Label] = None
+        self._next_day_label: Optional[tk.Label] = None
         self._last_pos: tuple[int, int] = (20, 20)
 
     def start(self) -> None:
@@ -69,23 +68,6 @@ class TkHudOverlay:
             self._thread.join(timeout=1.5)
             self._thread = None
 
-    def _apply_click_through(self, root: tk.Tk) -> None:
-        try:
-            root.update_idletasks()
-            hwnd = user32.GetParent(root.winfo_id()) or root.winfo_id()
-            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            new_style = (
-                style
-                | WS_EX_LAYERED
-                | WS_EX_TRANSPARENT
-                | WS_EX_TOPMOST
-                | WS_EX_NOACTIVATE
-                | WS_EX_TOOLWINDOW
-            )
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
-        except Exception:
-            pass
-
     def _run_ui(self) -> None:
         try:
             root = tk.Tk()
@@ -99,17 +81,23 @@ class TkHudOverlay:
         root.geometry("+20+20")
 
         self._build_widgets(root)
-        self._apply_click_through(root)
+        apply_click_through_style(root)
+        self._marker = NextDayMarkerWindow(root)
         root.after(self.REFRESH_MS, self._tick)
         try:
             root.mainloop()
         except Exception:
             pass
         finally:
+            if self._marker is not None:
+                self._marker.destroy()
+                self._marker = None
             self._root = None
 
     def _build_widgets(self, root: tk.Tk) -> None:
-        outer = tk.Frame(root, bg=BG_DARK, padx=10, pady=8, highlightbackground=ACCENT_CYAN, highlightthickness=1)
+        outer = tk.Frame(
+            root, bg=BG_DARK, padx=10, pady=8, highlightbackground=ACCENT_CYAN, highlightthickness=1
+        )
         outer.pack(fill="both", expand=True)
 
         header = tk.Frame(outer, bg=BG_DARK)
@@ -138,7 +126,7 @@ class TkHudOverlay:
             ("Kondisi Reel", "reel", ACCENT_PURPLE),
             ("Max Reel", "max_reel", FG_LIGHT),
             ("Tertangkap", "catch", ACCENT_GREEN),
-            ("Next Day", "next_day", FG_MUTED),
+            ("Next Day", "next_day", ACCENT_AMBER),
         ]
         card = tk.Frame(outer, bg=BG_CARD, padx=8, pady=6)
         card.pack(fill="x")
@@ -148,29 +136,42 @@ class TkHudOverlay:
             tk.Label(
                 card, text=f"{label_text:<12}:", bg=BG_CARD, fg=FG_MUTED, font=("Consolas", 9), anchor="w"
             ).grid(row=idx, column=0, sticky="w", pady=1)
-            tk.Label(
+            val_lbl = tk.Label(
                 card,
                 textvariable=self._vars[key],
                 bg=BG_CARD,
                 fg=color,
                 font=("Consolas", 9, "bold"),
                 anchor="w",
-                width=28,
-            ).grid(row=idx, column=1, sticky="w", padx=(4, 0), pady=1)
+                width=32,
+            )
+            val_lbl.grid(row=idx, column=1, sticky="w", padx=(4, 0), pady=1)
+            if key == "next_day":
+                self._next_day_label = val_lbl
+
+        self._build_finetune_panel(outer)
+
+    def _build_finetune_panel(self, outer: tk.Frame) -> None:
+        panel = tk.Frame(outer, bg=BG_KEYS, padx=8, pady=5)
+        panel.pack(fill="x", pady=(6, 0))
 
         tk.Label(
-            outer,
-            text="SPACE:Toggle | F6:HUD | F7:NextDay | F8:Spot",
-            bg=BG_DARK,
-            fg=FG_MUTED,
-            font=("Consolas", 8),
-        ).pack(anchor="w", pady=(6, 0))
+            panel, text="FINE-TUNING & HOTKEY LIVE", bg=BG_KEYS, fg=ACCENT_CYAN, font=("Consolas", 8, "bold")
+        ).pack(anchor="w", pady=(0, 2))
+
+        for key, fg in (("ft_timing", ACCENT_GOLD), ("ft_mode", FG_LIGHT), ("ft_controls", FG_MUTED)):
+            self._vars[key] = tk.StringVar(value="")
+            tk.Label(
+                panel, textvariable=self._vars[key], bg=BG_KEYS, fg=fg, font=("Consolas", 8), anchor="w"
+            ).pack(anchor="w")
 
     def _tick(self) -> None:
         root = self._root
         if root is None:
             return
         if self._stop_flag:
+            if self._marker is not None:
+                self._marker.destroy()
             root.destroy()
             return
 
@@ -180,12 +181,16 @@ class TkHudOverlay:
 
         if not visible:
             root.withdraw()
+            if self._marker is not None:
+                self._marker.hide()
             root.after(self.REFRESH_MS, self._tick)
             return
 
         root.deiconify()
         if snap is not None:
             self._apply_snapshot(root, snap)
+            if self._marker is not None:
+                self._marker.sync(snap, overlay_visible=visible)
         root.after(self.REFRESH_MS, self._tick)
 
     def _apply_snapshot(self, root: tk.Tk, snap: BotSnapshot) -> None:
@@ -196,6 +201,7 @@ class TkHudOverlay:
                 self._last_pos = pos
 
         tel = snap.telemetry
+        cfg = snap.config
         self._vars["status"].set("RUNNING" if snap.active else "PAUSED")
         if self._badge is not None:
             self._badge.configure(bg=ACCENT_GREEN if snap.active else ACCENT_AMBER)
@@ -212,7 +218,7 @@ class TkHudOverlay:
         pips = "●" * min(tel.quota_done, tel.quota_total) + "○" * max(0, tel.quota_total - tel.quota_done)
         self._vars["quota"].set(f"{tel.quota_done}/{tel.quota_total} {pips} (Day {tel.day_number})")
 
-        mode = "HOLD" if snap.config.reel_mode == ReelMode.HOLD else "RAPID"
+        mode = "HOLD" if cfg.reel_mode == ReelMode.HOLD else "RAPID"
         reel_pct = f"{tel.reel_fill_pct:.0f}%" if tel.reel_status in (ReelStatus.REELING, ReelStatus.MAX_REEL) else ""
         self._vars["reel"].set(f"{tel.reel_status.value} [{mode}] {reel_pct}".strip())
         self._vars["max_reel"].set(
@@ -223,5 +229,19 @@ class TkHudOverlay:
         rate_str = f" {rate:.0f}/j" if rate > 0 else ""
         self._vars["catch"].set(f"{tel.last_catch_status} | #{tel.total_caught}{rate_str}")
 
-        nd_state = "AUTO ON" if snap.config.auto_next_day else "OFF"
-        self._vars["next_day"].set(f"{nd_state} [{tel.next_day_source}] Days:{tel.days_completed}")
+        nd_label, nd_color = describe_next_day_status(snap)
+        coord_s = f"@({snap.next_day_pos.x},{snap.next_day_pos.y})" if snap.next_day_pos else ""
+        self._vars["next_day"].set(f"{nd_label} {coord_s} D:{tel.days_completed}".strip())
+        if self._next_day_label is not None:
+            self._next_day_label.configure(fg=nd_color)
+
+        marker_tag = "ON" if snap.show_next_day_marker else "OFF"
+        self._vars["ft_timing"].set(
+            f"[F1/F2] Bite:{cfg.bite_delay:.2f}s (-/+0.1) | [F3/F4] Hold:{cfg.hold_duration:.2f}s (-/+0.25)"
+        )
+        self._vars["ft_mode"].set(
+            f"[F5] Mode:{mode} | [F7] Pin NextDay | [F11] Show NextDay:{marker_tag}"
+        )
+        self._vars["ft_controls"].set(
+            "[SPACE] ON/OFF | [F6] HUD | [F8/F9] Pin/Unpin Spot | [F10] Exit"
+        )

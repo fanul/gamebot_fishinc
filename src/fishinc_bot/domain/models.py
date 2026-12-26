@@ -206,6 +206,7 @@ class RuntimeOptions:
     global_space: bool = False
     overlay_enabled: bool = True
     ocr_enabled: bool = True
+    show_next_day_marker: bool = False
 
 
 @dataclass(frozen=True)
@@ -226,5 +227,6 @@ class BotSnapshot:
     telemetry: TelemetrySnapshot
     focus_check: bool
     overlay_visible: bool
+    show_next_day_marker: bool
     message: str
     message_level: MessageLevel = field(default=MessageLevel.INFO)

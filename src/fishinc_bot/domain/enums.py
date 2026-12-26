@@ -62,6 +62,7 @@ class HotkeyAction(str, Enum):
 
     TOGGLE_BOT = "toggle_bot"
     TOGGLE_OVERLAY = "toggle_overlay"
+    TOGGLE_NEXT_DAY_MARKER = "toggle_next_day_marker"
     LOCK_NEXT_DAY = "lock_next_day"
     LOCK_SPOT = "lock_spot"
     UNLOCK_SPOT = "unlock_spot"

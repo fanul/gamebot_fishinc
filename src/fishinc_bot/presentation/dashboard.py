@@ -69,6 +69,7 @@ class AnsiDashboardRenderer:
             else "Menunggu jendela game"
         )
         nd_mode = "ON" if cfg.auto_next_day else "OFF"
+        nd_marker = self._color("SHOW:ON", "1;32") if snap.show_next_day_marker else self._color("SHOW:OFF", "90")
 
         mode_str = (
             "HOLD (Klik Tahan)"
@@ -99,7 +100,7 @@ class AnsiDashboardRenderer:
             sep,
             f"  Proses Game  : {game_line}",
             f"  Spot Pancing : {coord_line}  |  Mouse: ({snap.cursor_pos.x}, {snap.cursor_pos.y})",
-            f"  Next Day Btn : {nd_coord}  |  Auto NextDay: {nd_mode}",
+            f"  Next Day Btn : {nd_coord}  |  Auto:{nd_mode}  |  Marker(F11): {nd_marker}",
             thin,
             f"  Aktivitas    : {self._color(phase_detail, '1;37')}",
             f"  Keuangan     : {self._color(tel.money_text + delta, '1;33')}   |   {ocr_badge}   |   {hud_badge}",
@@ -111,9 +112,9 @@ class AnsiDashboardRenderer:
             f"  Timing Lain  : HookGap {cfg.hook_to_hold_delay:.2f}s | Cooldown {cfg.cycle_delay:.2f}s | Summary {cfg.summary_delay:.2f}s | FocusGuard {'ON' if snap.focus_check else 'OFF'}",
             thin,
             self._color("  HOTKEY:", "1;37"),
-            "    [SPACE] Toggle ON/OFF | [F6] Toggle HUD Overlay | [F7] Kunci Next Day",
-            "    [F8] Kunci Spot Air   | [F9] Lepas Kunci Spot   | [F10] Keluar Bot",
-            "    [F1/F2] Bite Delay    | [F3/F4] Hold Duration   | [F5] HOLD/RAPID",
+            "    [SPACE] Toggle ON/OFF | [F6] Toggle HUD       | [F7] Kunci Next Day",
+            "    [F11] Show Next Day   | [F8] Kunci Spot Air   | [F9] Lepas Kunci Spot",
+            "    [F1/F2] Bite Delay    | [F3/F4] Hold Duration | [F5] HOLD/RAPID | [F10] Exit",
             thin,
             f"  Status: {self._color(snap.message, msg_code)}",
             sep,

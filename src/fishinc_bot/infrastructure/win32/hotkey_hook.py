@@ -22,6 +22,7 @@ from fishinc_bot.infrastructure.win32.bindings import (
     VK_F8,
     VK_F9,
     VK_F10,
+    VK_F11,
     VK_SPACE,
     WH_KEYBOARD_LL,
     WM_KEYDOWN,
@@ -45,6 +46,7 @@ VK_ACTION_MAP: dict[int, HotkeyAction] = {
     VK_F4: HotkeyAction.INCREASE_HOLD_DURATION,
     VK_F5: HotkeyAction.TOGGLE_REEL_MODE,
     VK_F10: HotkeyAction.EXIT_BOT,
+    VK_F11: HotkeyAction.TOGGLE_NEXT_DAY_MARKER,
 }
 
 

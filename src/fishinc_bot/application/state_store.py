@@ -45,6 +45,7 @@ class BotStateStore:
 
         self._active = False
         self._overlay_visible = options.overlay_enabled
+        self._show_next_day_marker = options.show_next_day_marker
         self._game: Optional[GameWindowInfo] = None
         self._active_pos: Optional[Point] = self._config.abs_pos
         self._phase = FishingPhase.IDLE
@@ -72,6 +73,15 @@ class BotStateStore:
         with self._lock:
             self._overlay_visible = not self._overlay_visible
             return self._overlay_visible
+
+    def is_next_day_marker_visible(self) -> bool:
+        with self._lock:
+            return self._show_next_day_marker
+
+    def toggle_next_day_marker(self) -> bool:
+        with self._lock:
+            self._show_next_day_marker = not self._show_next_day_marker
+            return self._show_next_day_marker
 
     def get_config_copy(self) -> BotConfig:
         with self._lock:
@@ -251,6 +261,7 @@ class BotStateStore:
                 telemetry=telemetry,
                 focus_check=self._options.focus_check,
                 overlay_visible=self._overlay_visible,
+                show_next_day_marker=self._show_next_day_marker,
                 message=self._message,
                 message_level=self._message_level,
             )
