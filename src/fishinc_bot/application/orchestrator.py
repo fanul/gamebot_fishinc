@@ -1,10 +1,10 @@
-"""Top-level application orchestrator coordinating hotkeys, worker loop, and UI refresh."""
+"""Top-level application orchestrator coordinating hotkeys, worker loop, OCR, and UI."""
 
 from __future__ import annotations
 
 import threading
 import time
-from typing import Callable
+from typing import Callable, Optional
 
 from fishinc_bot.application.fishing_cycle import FishingCycleRunner
 from fishinc_bot.application.state_store import BotStateStore
@@ -13,14 +13,18 @@ from fishinc_bot.domain.ports import (
     DashboardRendererPort,
     HotkeyListenerPort,
     MousePort,
+    OverlayPort,
+    ScreenTelemetryPort,
     WindowManagerPort,
 )
+from fishinc_bot.domain.telemetry_parser import parse_ocr_lines
 
 
 class BotOrchestrator:
-    """Wires hotkey commands, window discovery, fishing cycles, and CMD rendering."""
+    """Wires hotkey commands, window discovery, fishing cycles, OCR telemetry, and HUD."""
 
     GAME_SCAN_INTERVAL_SEC = 1.0
+    TELEMETRY_SCAN_INTERVAL_SEC = 0.9
     UI_REFRESH_INTERVAL_SEC = 0.1
 
     def __init__(
@@ -30,6 +34,8 @@ class BotOrchestrator:
         hotkeys: HotkeyListenerPort,
         renderer: DashboardRendererPort,
         state: BotStateStore,
+        telemetry_port: Optional[ScreenTelemetryPort] = None,
+        overlay: Optional[OverlayPort] = None,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -38,6 +44,8 @@ class BotOrchestrator:
         self._hotkeys = hotkeys
         self._renderer = renderer
         self._state = state
+        self._telemetry_port = telemetry_port
+        self._overlay = overlay
         self._clock = clock
         self._sleeper = sleeper
 
@@ -55,6 +63,21 @@ class BotOrchestrator:
         game = self._windows.find_game_window()
         self._state.set_game_window(game)
         return game is not None
+
+    def poll_screen_telemetry_once(self) -> bool:
+        """Capture one OCR frame from FishingInc and ingest parsed telemetry."""
+        if self._telemetry_port is None or not self._state.options.ocr_enabled:
+            return False
+        game = self._state.get_game_window()
+        if game is None or not self._windows.is_window_valid(game.hwnd):
+            return False
+        lines = self._telemetry_port.capture_ocr_lines(game)
+        if lines is None:
+            self._state.telemetry.set_ocr_active(self._telemetry_port.is_ready)
+            return False
+        parsed = parse_ocr_lines(lines, game.rect)
+        self._state.telemetry.apply_ocr(parsed)
+        return True
 
     def capture_cursor_spot(self, lock_spot: bool) -> bool:
         self.refresh_game_window()
@@ -79,6 +102,25 @@ class BotOrchestrator:
                 f"Koordinat memancing diset ke ({cursor.x}, {cursor.y}).",
                 MessageLevel.OK,
             )
+        return True
+
+    def capture_next_day_spot(self) -> bool:
+        self.refresh_game_window()
+        cursor = self._windows.get_cursor_pos()
+        game = self._state.get_game_window()
+
+        if game is not None and not game.rect.contains(cursor):
+            self._state.set_message(
+                f"Kursor ({cursor.x}, {cursor.y}) di luar FishingInc! Arahkan ke tombol Next Day.",
+                MessageLevel.WARN,
+            )
+            return False
+
+        self._state.set_next_day_spot(cursor)
+        self._state.set_message(
+            f"Tombol Next Day DIKUNCI di ({cursor.x}, {cursor.y}). Disimpan ke config.json.",
+            MessageLevel.OK,
+        )
         return True
 
     def toggle_bot(self) -> None:
@@ -129,6 +171,13 @@ class BotOrchestrator:
     def handle_action(self, action: HotkeyAction) -> None:
         if action == HotkeyAction.TOGGLE_BOT:
             self.toggle_bot()
+        elif action == HotkeyAction.TOGGLE_OVERLAY:
+            visible = self._state.toggle_overlay_visible()
+            if self._overlay is not None:
+                self._overlay.set_visible(visible)
+            self._state.set_message(f"HUD Overlay {'DITAMPILKAN' if visible else 'DISEMBUNYIKAN'} (F6).")
+        elif action == HotkeyAction.LOCK_NEXT_DAY:
+            self.capture_next_day_spot()
         elif action == HotkeyAction.LOCK_SPOT:
             self.capture_cursor_spot(lock_spot=True)
         elif action == HotkeyAction.UNLOCK_SPOT:
@@ -177,6 +226,11 @@ class BotOrchestrator:
                 continue
             self._cycle_runner.execute_cycle()
 
+    def _telemetry_loop(self) -> None:
+        while not self.stop_event.is_set():
+            self.poll_screen_telemetry_once()
+            self._sleeper(self.TELEMETRY_SCAN_INTERVAL_SEC)
+
     def run(self) -> None:
         self.refresh_game_window()
         self._hotkeys.start(
@@ -185,8 +239,11 @@ class BotOrchestrator:
             is_relevant_foreground=self._is_relevant_foreground,
             on_error=self._on_hotkey_error,
         )
-        worker = threading.Thread(target=self._worker_loop, name="fishing-worker", daemon=True)
-        worker.start()
+        threading.Thread(target=self._worker_loop, name="fishing-worker", daemon=True).start()
+        if self._telemetry_port is not None and self._state.options.ocr_enabled:
+            threading.Thread(target=self._telemetry_loop, name="ocr-telemetry", daemon=True).start()
+        if self._overlay is not None and self._state.options.overlay_enabled:
+            self._overlay.start()
 
         self._renderer.setup()
         last_scan = 0.0
@@ -198,6 +255,8 @@ class BotOrchestrator:
                     last_scan = now
                 snapshot = self._state.snapshot(self._windows.get_cursor_pos())
                 self._renderer.render(snapshot)
+                if self._overlay is not None:
+                    self._overlay.update(snapshot)
                 self._sleeper(self.UI_REFRESH_INTERVAL_SEC)
         except KeyboardInterrupt:
             self.request_stop("Bot dihentikan via Ctrl+C.")
@@ -205,4 +264,8 @@ class BotOrchestrator:
             self.stop_event.set()
             self._mouse.force_release()
             self._hotkeys.stop()
+            if self._overlay is not None:
+                self._overlay.stop()
+            if self._telemetry_port is not None:
+                self._telemetry_port.close()
             self._renderer.teardown()

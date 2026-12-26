@@ -1,12 +1,20 @@
 """Domain layer exports."""
 
-from fishinc_bot.domain.enums import FishingPhase, HotkeyAction, MessageLevel, ReelMode
+from fishinc_bot.domain.enums import (
+    FishingPhase,
+    HotkeyAction,
+    MessageLevel,
+    ReelMode,
+    ReelStatus,
+)
 from fishinc_bot.domain.models import (
     BotConfig,
     BotSnapshot,
     GameWindowInfo,
+    OcrLine,
     Point,
     RuntimeOptions,
+    TelemetrySnapshot,
     WindowRect,
 )
 from fishinc_bot.domain.ports import (
@@ -14,7 +22,14 @@ from fishinc_bot.domain.ports import (
     DashboardRendererPort,
     HotkeyListenerPort,
     MousePort,
+    OverlayPort,
+    ScreenTelemetryPort,
     WindowManagerPort,
+)
+from fishinc_bot.domain.telemetry_parser import (
+    ParsedScreenTelemetry,
+    format_currency,
+    parse_ocr_lines,
 )
 
 __all__ = [
@@ -28,9 +43,17 @@ __all__ = [
     "HotkeyListenerPort",
     "MessageLevel",
     "MousePort",
+    "OcrLine",
+    "OverlayPort",
+    "ParsedScreenTelemetry",
     "Point",
     "ReelMode",
+    "ReelStatus",
     "RuntimeOptions",
+    "ScreenTelemetryPort",
+    "TelemetrySnapshot",
     "WindowManagerPort",
     "WindowRect",
+    "format_currency",
+    "parse_ocr_lines",
 ]

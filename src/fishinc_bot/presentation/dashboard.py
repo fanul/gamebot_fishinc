@@ -1,4 +1,4 @@
-"""Flicker-free CMD ANSI dashboard renderer for BotSnapshot."""
+"""Flicker-free CMD ANSI dashboard renderer for BotSnapshot with full telemetry."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import sys
 
 from fishinc_bot.domain.enums import MessageLevel, ReelMode
 from fishinc_bot.domain.models import BotSnapshot
+from fishinc_bot.domain.telemetry_parser import format_currency
 
 MESSAGE_COLORS: dict[MessageLevel, str] = {
     MessageLevel.INFO: "36",
@@ -17,7 +18,7 @@ MESSAGE_COLORS: dict[MessageLevel, str] = {
 
 
 class AnsiDashboardRenderer:
-    """Renders live bot state, phase progress bar, and hotkeys in Windows CMD."""
+    """Renders live bot state, telemetry, quota, reel metrics, and hotkeys in Windows CMD."""
 
     def __init__(self, ansi_enabled: bool = True) -> None:
         self._ansi = ansi_enabled
@@ -33,13 +34,14 @@ class AnsiDashboardRenderer:
         return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
     @staticmethod
-    def progress_bar(progress: float, width: int = 24) -> str:
+    def progress_bar(progress: float, width: int = 20) -> str:
         clamped = max(0.0, min(1.0, progress))
         filled = int(round(clamped * width))
         return "[" + "#" * filled + "-" * (width - filled) + "]"
 
     def format_snapshot(self, snap: BotSnapshot) -> str:
         cfg = snap.config
+        tel = snap.telemetry
         status_badge = (
             self._color("  AKTIF (RUNNING)  ", "1;30;42")
             if snap.active
@@ -59,14 +61,20 @@ class AnsiDashboardRenderer:
             tag = self._color("[DIKUNCI]", "1;36") if cfg.locked else self._color("[AUTO-KURSOR]", "33")
             coord_line = f"({snap.target_pos.x}, {snap.target_pos.y}) {tag}"
         else:
-            coord_line = self._color("Belum diset (arahkan mouse ke air lalu tekan SPACE / F8)", "33")
+            coord_line = self._color("Belum diset (arahkan mouse ke air lalu SPACE / F8)", "33")
+
+        nd_coord = (
+            f"({snap.next_day_pos.x}, {snap.next_day_pos.y}) [{tel.next_day_source}]"
+            if snap.next_day_pos
+            else "Menunggu jendela game"
+        )
+        nd_mode = "ON" if cfg.auto_next_day else "OFF"
 
         mode_str = (
             "HOLD (Klik Tahan)"
             if cfg.reel_mode == ReelMode.HOLD
             else f"RAPID CLICK ({cfg.rapid_interval}s)"
         )
-
         bar = self.progress_bar(snap.phase_progress if snap.active else 0.0)
         phase_detail = (
             f"{snap.phase.value}  {bar}  {snap.phase_remaining:.2f}s"
@@ -74,43 +82,38 @@ class AnsiDashboardRenderer:
             else "IDLE (Tekan SPACE untuk mulai)"
         )
 
+        delta = f" ({format_currency(tel.money_delta)})" if tel.money_delta != 0 else ""
+        ocr_badge = self._color("OCR:ON", "1;32") if tel.ocr_active else self._color("OCR:STANDBY", "33")
+        hud_badge = self._color("HUD:ON", "1;36") if snap.overlay_visible else self._color("HUD:OFF", "90")
+        pips = "●" * min(tel.quota_done, tel.quota_total) + "○" * max(0, tel.quota_total - tel.quota_done)
+
         msg_code = MESSAGE_COLORS.get(snap.message_level, "37")
-        sep = self._color("=" * 68, "90")
-        thin = self._color("-" * 68, "90")
+        sep = self._color("=" * 72, "90")
+        thin = self._color("-" * 72, "90")
         bite_str = f"{cfg.bite_delay:.2f}s"
         hold_str = f"{cfg.hold_duration:.2f}s"
 
         lines = [
             sep,
-            self._color("   FISHING INC - CMD AUTO FISHING BOT", "1;36") + "          " + status_badge,
+            self._color("   FISHING INC - ENTERPRISE AUTO BOT", "1;36") + "           " + status_badge,
             sep,
             f"  Proses Game  : {game_line}",
-            f"  Koordinat    : {coord_line}",
-            f"  Posisi Mouse : ({snap.cursor_pos.x}, {snap.cursor_pos.y})",
+            f"  Spot Pancing : {coord_line}  |  Mouse: ({snap.cursor_pos.x}, {snap.cursor_pos.y})",
+            f"  Next Day Btn : {nd_coord}  |  Auto NextDay: {nd_mode}",
             thin,
-            f"  Fase Saat Ini: {self._color(phase_detail, '1;37')}",
-            (
-                f"  Total Siklus : {self._color(str(snap.cycles), '1;32')} kali"
-                f"   |   Durasi Aktif: {self._color(self.format_duration(snap.active_seconds), '1;36')}"
-            ),
+            f"  Aktivitas    : {self._color(phase_detail, '1;37')}",
+            f"  Keuangan     : {self._color(tel.money_text + delta, '1;33')}   |   {ocr_badge}   |   {hud_badge}",
+            f"  Quota Harian : {self._color(f'{tel.quota_done}/{tel.quota_total} {pips}', '1;32')}   |   Day #{tel.day_number} (Selesai: {tel.days_completed})",
+            f"  Kondisi Reel : {self._color(tel.reel_status.value, '1;35')} ({tel.reel_fill_pct:.0f}%)   |   Max Reel: {tel.reel_elapsed:.2f}s / {tel.reel_target:.2f}s (Peak {tel.max_reel_recorded:.2f}s)",
+            f"  Tertangkap   : {self._color(tel.last_catch_status, '1;32')}   |   Total: {tel.total_caught}   |   Durasi: {self.format_duration(snap.active_seconds)}",
             thin,
-            f"  Bite Delay   : {self._color(bite_str, '1;33')}  (F1 -0.1s / F2 +0.1s)",
-            f"  Hold Duration: {self._color(hold_str, '1;33')}  (F3 -0.25s / F4 +0.25s)",
-            (
-                f"  Hook Gap     : {cfg.hook_to_hold_delay:.2f}s  |  Cooldown: {cfg.cycle_delay:.2f}s"
-                f"  |  Jitter: +/-{cfg.jitter}px"
-            ),
-            f"  Mode Reel    : {self._color(mode_str, '1;35')}  (F5 ganti mode)",
-            f"  Focus Guard  : {'ON (auto-pause jika Alt+Tab)' if snap.focus_check else 'OFF'}",
+            f"  Bite Delay   : {self._color(bite_str, '1;33')} (F1/F2)  |  Hold: {self._color(hold_str, '1;33')} (F3/F4)  |  Mode: {self._color(mode_str, '1;35')} (F5)",
+            f"  Timing Lain  : HookGap {cfg.hook_to_hold_delay:.2f}s | Cooldown {cfg.cycle_delay:.2f}s | Summary {cfg.summary_delay:.2f}s | FocusGuard {'ON' if snap.focus_check else 'OFF'}",
             thin,
             self._color("  HOTKEY:", "1;37"),
-            "    [SPACE]  : Toggle ON / OFF bot (otomatis blokir Space ke game)",
-            "    [F8]     : Kunci koordinat di posisi mouse saat ini",
-            "    [F9]     : Lepas kunci koordinat (mode auto-kursor saat SPACE)",
-            "    [F1/F2]  : Atur jeda gigitan (Bite Delay)",
-            "    [F3/F4]  : Atur lama klik tahan (Hold Duration)",
-            "    [F5]     : Ganti mode HOLD <-> RAPID CLICK",
-            "    [F10]    : Keluar bot (atau Ctrl+C)",
+            "    [SPACE] Toggle ON/OFF | [F6] Toggle HUD Overlay | [F7] Kunci Next Day",
+            "    [F8] Kunci Spot Air   | [F9] Lepas Kunci Spot   | [F10] Keluar Bot",
+            "    [F1/F2] Bite Delay    | [F3/F4] Hold Duration   | [F5] HOLD/RAPID",
             thin,
             f"  Status: {self._color(snap.message, msg_code)}",
             sep,

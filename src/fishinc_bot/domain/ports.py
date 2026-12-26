@@ -1,11 +1,18 @@
-"""Hexagonal architecture ports (interfaces) decoupling domain/application from OS adapters."""
+"""Hexagonal architecture ports decoupling domain/application from OS adapters."""
 
 from __future__ import annotations
 
 from typing import Callable, Optional, Protocol
 
 from fishinc_bot.domain.enums import HotkeyAction
-from fishinc_bot.domain.models import BotConfig, GameWindowInfo, Point, WindowRect
+from fishinc_bot.domain.models import (
+    BotConfig,
+    BotSnapshot,
+    GameWindowInfo,
+    OcrLine,
+    Point,
+    WindowRect,
+)
 
 
 class MousePort(Protocol):
@@ -62,11 +69,34 @@ class HotkeyListenerPort(Protocol):
     def stop(self) -> None: ...
 
 
+class ScreenTelemetryPort(Protocol):
+    """Port for capturing the game screen and extracting OCR text lines."""
+
+    @property
+    def is_ready(self) -> bool: ...
+
+    def capture_ocr_lines(self, game: GameWindowInfo) -> Optional[list[OcrLine]]: ...
+
+    def close(self) -> None: ...
+
+
+class OverlayPort(Protocol):
+    """Port for an always-on-top click-through HUD overlay over the game."""
+
+    def start(self) -> None: ...
+
+    def update(self, snapshot: BotSnapshot) -> None: ...
+
+    def set_visible(self, visible: bool) -> None: ...
+
+    def stop(self) -> None: ...
+
+
 class DashboardRendererPort(Protocol):
     """Port for rendering live status snapshots to the terminal."""
 
     def setup(self) -> None: ...
 
-    def render(self, snapshot: object) -> None: ...
+    def render(self, snapshot: BotSnapshot) -> None: ...
 
     def teardown(self) -> None: ...

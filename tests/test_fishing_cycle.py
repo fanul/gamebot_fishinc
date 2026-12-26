@@ -110,6 +110,38 @@ class TestFishingCycleRunner(unittest.TestCase):
         self.assertFalse(state.is_active())
         self.assertIn("kehilangan fokus", state.snapshot(Point(0, 0)).message)
 
+    def test_four_cycles_trigger_summary_and_click_next_day_then_reset_quota(self) -> None:
+        next_day_btn = Point(960, 840)
+        runner, mouse, _win, state, _clock, _stop = self._build_harness(
+            BotConfig(
+                bite_delay=0.2,
+                hook_to_hold_delay=0.05,
+                hold_duration=1.5,
+                cycle_delay=0.1,
+                day_quota=4,
+                summary_delay=0.3,
+                next_day_delay=0.2,
+                auto_next_day=True,
+                abs_pos=Point(600, 400),
+                next_day_locked=True,
+                next_day_abs_pos=next_day_btn,
+                next_day_rel_pos=next_day_btn,
+            )
+        )
+
+        for idx in range(4):
+            ok = runner.execute_cycle()
+            self.assertTrue(ok, f"Cycle {idx + 1} failed")
+
+        snap = state.snapshot(Point(0, 0))
+        self.assertEqual(snap.cycles, 4)
+        self.assertEqual(snap.telemetry.total_caught, 4)
+        self.assertEqual(snap.telemetry.days_completed, 1)
+        self.assertEqual(snap.telemetry.day_number, 2)
+        self.assertEqual(snap.telemetry.quota_done, 0)
+        self.assertGreaterEqual(snap.telemetry.max_reel_recorded, 1.5)
+        self.assertIn(("move", next_day_btn), mouse.events)
+
 
 if __name__ == "__main__":
     unittest.main()

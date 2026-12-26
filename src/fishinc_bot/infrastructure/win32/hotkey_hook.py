@@ -17,6 +17,8 @@ from fishinc_bot.infrastructure.win32.bindings import (
     VK_F3,
     VK_F4,
     VK_F5,
+    VK_F6,
+    VK_F7,
     VK_F8,
     VK_F9,
     VK_F10,
@@ -33,6 +35,8 @@ from fishinc_bot.infrastructure.win32.bindings import (
 
 VK_ACTION_MAP: dict[int, HotkeyAction] = {
     VK_SPACE: HotkeyAction.TOGGLE_BOT,
+    VK_F6: HotkeyAction.TOGGLE_OVERLAY,
+    VK_F7: HotkeyAction.LOCK_NEXT_DAY,
     VK_F8: HotkeyAction.LOCK_SPOT,
     VK_F9: HotkeyAction.UNLOCK_SPOT,
     VK_F1: HotkeyAction.DECREASE_BITE_DELAY,

@@ -19,7 +19,7 @@ class ReelMode(str, Enum):
 
 
 class FishingPhase(str, Enum):
-    """Observable phases in a single fishing cycle."""
+    """Observable phases in a fishing day and cycle."""
 
     IDLE = "IDLE"
     STARTING = "STARTING"
@@ -30,6 +30,22 @@ class FishingPhase(str, Enum):
     HOLD_REEL = "HOLD REEL (Klik Tahan)"
     RAPID_REEL = "RAPID REEL (Klik Cepat)"
     COOLDOWN = "COOLDOWN (Jeda Siklus)"
+    WAIT_SUMMARY = "SUMMARY (Tunggu Panel)"
+    CLICK_NEXT_DAY = "NEXT DAY (Klik Hari Baru)"
+    NEXT_DAY_COOLDOWN = "NEXT DAY (Transisi Hari)"
+
+
+class ReelStatus(str, Enum):
+    """Telemetry status describing current rod/reel condition."""
+
+    IDLE = "IDLE"
+    CASTING = "LEMPAR KAIL"
+    WAITING_BITE = "TUNGGU SAMBARAN"
+    HOOKED = "TERKAIT!"
+    REELING = "MENARIK REEL"
+    MAX_REEL = "MAX REEL"
+    CAUGHT = "TERTANGKAP"
+    SUMMARY = "PANEL SUMMARY"
 
 
 class MessageLevel(str, Enum):
@@ -45,6 +61,8 @@ class HotkeyAction(str, Enum):
     """Logical hotkey commands independent of OS virtual key codes."""
 
     TOGGLE_BOT = "toggle_bot"
+    TOGGLE_OVERLAY = "toggle_overlay"
+    LOCK_NEXT_DAY = "lock_next_day"
     LOCK_SPOT = "lock_spot"
     UNLOCK_SPOT = "unlock_spot"
     DECREASE_BITE_DELAY = "decrease_bite_delay"

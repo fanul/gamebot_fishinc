@@ -48,6 +48,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="Jeda setelah selesai reel sebelum lempar lagi (default: 0.5)",
     )
     parser.add_argument(
+        "--quota",
+        type=int,
+        default=None,
+        help="Jumlah siklus ikan per hari sebelum panel Summary / Next Day (default: 4)",
+    )
+    parser.add_argument(
+        "--summary-delay",
+        type=float,
+        default=None,
+        help="Jeda menunggu animasi panel Summary sebelum klik Next Day (default: 1.2)",
+    )
+    parser.add_argument(
+        "--next-day-delay",
+        type=float,
+        default=None,
+        help="Jeda transisi setelah klik Next Day sebelum mulai memancing (default: 1.0)",
+    )
+    parser.add_argument(
+        "--no-next-day",
+        action="store_true",
+        help="Nonaktifkan klik otomatis tombol Next Day setelah quota tercapai",
+    )
+    parser.add_argument(
         "--mode",
         choices=[ReelMode.HOLD.value, ReelMode.RAPID.value],
         default=None,
@@ -64,6 +87,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Path kustom untuk file konfigurasi JSON (default: ./config.json)",
+    )
+    parser.add_argument(
+        "--no-overlay",
+        action="store_true",
+        help="Nonaktifkan HUD overlay transparan di atas layar game",
+    )
+    parser.add_argument(
+        "--no-ocr",
+        action="store_true",
+        help="Nonaktifkan pembacaan telemetri layar via Windows OCR",
     )
     parser.add_argument(
         "--no-focus-check",
@@ -87,6 +120,14 @@ def apply_cli_overrides(config: BotConfig, args: argparse.Namespace) -> BotConfi
         config.hook_to_hold_delay = args.hook_gap
     if args.cooldown is not None:
         config.cycle_delay = args.cooldown
+    if args.quota is not None:
+        config.day_quota = args.quota
+    if args.summary_delay is not None:
+        config.summary_delay = args.summary_delay
+    if args.next_day_delay is not None:
+        config.next_day_delay = args.next_day_delay
+    if args.no_next_day:
+        config.auto_next_day = False
     if args.mode is not None:
         config.reel_mode = ReelMode.from_raw(args.mode)
     if args.jitter is not None:
@@ -107,8 +148,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args = build_parser().parse_args(argv)
 
     from fishinc_bot.infrastructure.win32 import (
+        TkHudOverlay,
         Win32HotkeyListener,
         Win32MouseAdapter,
+        Win32OcrTelemetryAdapter,
         Win32WindowManager,
         enable_ansi_console,
         enable_dpi_awareness,
@@ -123,6 +166,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     options = RuntimeOptions(
         focus_check=not args.no_focus_check,
         global_space=bool(args.global_space),
+        overlay_enabled=not args.no_overlay,
+        ocr_enabled=not args.no_ocr,
     )
 
     state = BotStateStore(config=config, config_repo=repo, options=options)
@@ -132,6 +177,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         hotkeys=Win32HotkeyListener(global_space=options.global_space),
         renderer=AnsiDashboardRenderer(ansi_enabled=ansi_ok),
         state=state,
+        telemetry_port=Win32OcrTelemetryAdapter(enabled=options.ocr_enabled),
+        overlay=TkHudOverlay(enabled=options.overlay_enabled),
     )
 
     def _handle_signal(_signum: int, _frame: object) -> None:

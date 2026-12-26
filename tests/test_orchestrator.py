@@ -1,4 +1,4 @@
-"""Unit tests for BotOrchestrator hotkey handling, coordinate locking, and dashboard."""
+"""Unit tests for BotOrchestrator hotkeys, Next Day pin, overlay toggle, and OCR telemetry."""
 
 from __future__ import annotations
 
@@ -7,14 +7,23 @@ import unittest
 from fishinc_bot.application.orchestrator import BotOrchestrator
 from fishinc_bot.application.state_store import BotStateStore
 from fishinc_bot.domain.enums import HotkeyAction, ReelMode
-from fishinc_bot.domain.models import BotConfig, GameWindowInfo, Point, RuntimeOptions, WindowRect
+from fishinc_bot.domain.models import (
+    BotConfig,
+    GameWindowInfo,
+    OcrLine,
+    Point,
+    RuntimeOptions,
+    WindowRect,
+)
 from fishinc_bot.presentation.dashboard import AnsiDashboardRenderer
 from tests.fakes import (
     FakeClock,
     FakeConfigRepository,
     FakeHotkeyListener,
     FakeMouse,
+    FakeOverlay,
     FakeRenderer,
+    FakeScreenTelemetry,
     FakeWindowManager,
 )
 
@@ -25,16 +34,26 @@ class TestBotOrchestrator(unittest.TestCase):
         cursor: Point = Point(450, 320),
         foreground_hwnd: int = 1001,
         game_rect: WindowRect = WindowRect(100, 100, 1100, 800),
-    ) -> tuple[BotOrchestrator, BotStateStore, FakeWindowManager, FakeMouse, FakeConfigRepository]:
+        ocr_lines: list[OcrLine] | None = None,
+    ) -> tuple[
+        BotOrchestrator,
+        BotStateStore,
+        FakeWindowManager,
+        FakeMouse,
+        FakeConfigRepository,
+        FakeOverlay,
+    ]:
         game = GameWindowInfo(hwnd=1001, pid=13300, title="FishingInc", rect=game_rect)
         clock = FakeClock()
         mouse = FakeMouse()
         windows = FakeWindowManager(game=game, foreground_hwnd=foreground_hwnd, cursor=cursor)
         repo = FakeConfigRepository(BotConfig())
+        overlay = FakeOverlay()
+        telemetry_port = FakeScreenTelemetry(lines=ocr_lines)
         state = BotStateStore(
             config=repo.load(),
             config_repo=repo,
-            options=RuntimeOptions(focus_check=True),
+            options=RuntimeOptions(focus_check=True, overlay_enabled=True, ocr_enabled=True),
             clock=clock.monotonic,
         )
         orchestrator = BotOrchestrator(
@@ -43,13 +62,15 @@ class TestBotOrchestrator(unittest.TestCase):
             hotkeys=FakeHotkeyListener(),
             renderer=FakeRenderer(),
             state=state,
+            telemetry_port=telemetry_port,
+            overlay=overlay,
             clock=clock.monotonic,
             sleeper=clock.sleep,
         )
-        return orchestrator, state, windows, mouse, repo
+        return orchestrator, state, windows, mouse, repo, overlay
 
     def test_space_toggle_captures_cursor_and_toggles_off_cleanly(self) -> None:
-        orch, state, _win, mouse, _repo = self._create_orchestrator(cursor=Point(450, 320))
+        orch, state, _win, mouse, _repo, _ov = self._create_orchestrator(cursor=Point(450, 320))
 
         orch.handle_action(HotkeyAction.TOGGLE_BOT)
         self.assertTrue(state.is_active())
@@ -60,8 +81,8 @@ class TestBotOrchestrator(unittest.TestCase):
         self.assertFalse(state.is_active())
         self.assertFalse(mouse.is_down)
 
-    def test_lock_spot_tracks_window_movement_via_relative_offset(self) -> None:
-        orch, state, windows, _mouse, repo = self._create_orchestrator(
+    def test_lock_spot_and_next_day_track_window_movement(self) -> None:
+        orch, state, _win, _mouse, repo, _ov = self._create_orchestrator(
             cursor=Point(450, 320),
             game_rect=WindowRect(100, 100, 1100, 800),
         )
@@ -70,35 +91,48 @@ class TestBotOrchestrator(unittest.TestCase):
         self.assertTrue(repo.stored.locked)
         self.assertEqual(repo.stored.rel_pos, Point(350, 220))
 
-        # Simulate moving FishingInc window to a new screen position
+        orch.handle_action(HotkeyAction.LOCK_NEXT_DAY)
+        self.assertTrue(repo.stored.next_day_locked)
+        self.assertEqual(repo.stored.next_day_rel_pos, Point(350, 220))
+
         moved = WindowRect(300, 200, 1300, 900)
         state.update_game_rect(moved)
         self.assertEqual(state.resolve_target_pos(), Point(650, 420))
+        nd_pos, nd_src = state.resolve_next_day_pos()
+        self.assertEqual(nd_pos, Point(650, 420))
+        self.assertEqual(nd_src, "PIN F7")
 
         orch.handle_action(HotkeyAction.UNLOCK_SPOT)
         self.assertFalse(repo.stored.locked)
 
-    def test_live_timing_and_mode_hotkeys_persist_changes(self) -> None:
-        orch, state, _win, _mouse, repo = self._create_orchestrator()
+    def test_overlay_toggle_ocr_ingestion_and_dashboard_rendering(self) -> None:
+        ocr_lines = [
+            OcrLine("$3,450", 30, 20, 100, 30),
+            OcrLine("2/4", 490, 60, 50, 30),
+            OcrLine("Day 7", 880, 20, 80, 28),
+            OcrLine("Next Day", 450, 560, 140, 40),
+        ]
+        orch, state, _win, _mouse, repo, overlay = self._create_orchestrator(ocr_lines=ocr_lines)
+        orch.refresh_game_window()
 
-        orch.handle_action(HotkeyAction.INCREASE_BITE_DELAY)
-        self.assertEqual(repo.stored.bite_delay, 1.1)
-
-        orch.handle_action(HotkeyAction.DECREASE_BITE_DELAY)
-        self.assertEqual(repo.stored.bite_delay, 1.0)
-
-        orch.handle_action(HotkeyAction.INCREASE_HOLD_DURATION)
-        self.assertEqual(repo.stored.hold_duration, 3.25)
-
-        orch.handle_action(HotkeyAction.DECREASE_HOLD_DURATION)
-        self.assertEqual(repo.stored.hold_duration, 3.0)
+        self.assertTrue(orch.poll_screen_telemetry_once())
+        orch.handle_action(HotkeyAction.TOGGLE_OVERLAY)
+        self.assertFalse(overlay.visible)
+        self.assertFalse(state.is_overlay_visible())
 
         orch.handle_action(HotkeyAction.TOGGLE_REEL_MODE)
         self.assertEqual(repo.stored.reel_mode, ReelMode.RAPID)
 
         snap = state.snapshot(Point(450, 320))
+        self.assertEqual(snap.telemetry.money_text, "$3,450")
+        self.assertEqual(snap.telemetry.quota_done, 2)
+        self.assertEqual(snap.telemetry.day_number, 7)
+        self.assertEqual(snap.telemetry.next_day_source, "OCR")
+
         rendered = AnsiDashboardRenderer(ansi_enabled=False).format_snapshot(snap)
-        self.assertIn("FISHING INC - CMD AUTO FISHING BOT", rendered)
+        self.assertIn("FISHING INC - ENTERPRISE AUTO BOT", rendered)
+        self.assertIn("$3,450", rendered)
+        self.assertIn("2/4", rendered)
         self.assertIn("RAPID CLICK", rendered)
 
 

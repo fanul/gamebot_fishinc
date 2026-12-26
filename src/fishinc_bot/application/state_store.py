@@ -6,7 +6,8 @@ import threading
 import time
 from typing import Callable, Optional
 
-from fishinc_bot.domain.enums import FishingPhase, MessageLevel, ReelMode
+from fishinc_bot.application.telemetry_tracker import TelemetryTracker
+from fishinc_bot.domain.enums import FishingPhase, MessageLevel, ReelMode, ReelStatus
 from fishinc_bot.domain.models import (
     BotConfig,
     BotSnapshot,
@@ -17,9 +18,12 @@ from fishinc_bot.domain.models import (
 )
 from fishinc_bot.domain.ports import ConfigRepositoryPort
 
+DEFAULT_NEXT_DAY_X_RATIO = 0.50
+DEFAULT_NEXT_DAY_Y_RATIO = 0.78
+
 
 class BotStateStore:
-    """Centralizes thread-safe access to configuration and live bot telemetry."""
+    """Centralizes thread-safe access to configuration, coordinates, and live telemetry."""
 
     def __init__(
         self,
@@ -34,7 +38,13 @@ class BotStateStore:
         self._options = options
         self._clock = clock
 
+        self.telemetry = TelemetryTracker(
+            day_quota=self._config.day_quota,
+            reel_target=self._config.hold_duration,
+        )
+
         self._active = False
+        self._overlay_visible = options.overlay_enabled
         self._game: Optional[GameWindowInfo] = None
         self._active_pos: Optional[Point] = self._config.abs_pos
         self._phase = FishingPhase.IDLE
@@ -53,6 +63,15 @@ class BotStateStore:
     def is_active(self) -> bool:
         with self._lock:
             return self._active
+
+    def is_overlay_visible(self) -> bool:
+        with self._lock:
+            return self._overlay_visible
+
+    def toggle_overlay_visible(self) -> bool:
+        with self._lock:
+            self._overlay_visible = not self._overlay_visible
+            return self._overlay_visible
 
     def get_config_copy(self) -> BotConfig:
         with self._lock:
@@ -92,9 +111,10 @@ class BotStateStore:
             self._phase_progress = max(0.0, min(1.0, progress))
             self._phase_remaining = max(0.0, remaining)
 
-    def increment_cycles(self) -> None:
+    def increment_cycles(self) -> tuple[int, int]:
         with self._lock:
             self._cycles += 1
+        return self.telemetry.record_catch_cycle()
 
     def activate(self, message: str) -> None:
         with self._lock:
@@ -117,15 +137,41 @@ class BotStateStore:
             self._phase_remaining = 0.0
             self._message = message
             self._message_level = level
+        self.telemetry.update_reel(ReelStatus.IDLE, elapsed=0.0)
 
     def resolve_target_pos(self) -> Optional[Point]:
-        """Compute active screen target, adjusting locked spots when the game window moves."""
+        """Compute active fishing spot, adjusting locked spots when the game window moves."""
         with self._lock:
             if self._config.locked and self._game and self._config.rel_pos:
                 return self._game.rect.to_absolute(self._config.rel_pos)
             if self._active_pos is not None:
                 return self._active_pos
             return self._config.abs_pos
+
+    def resolve_next_day_pos(self) -> tuple[Optional[Point], str]:
+        """
+        Resolve 'Next Day' button coordinates in priority order:
+          1. Live OCR bounding box detected on Summary panel
+          2. User-pinned F7 coordinate (relative to FishingInc window)
+          3. Smart proportional fallback (50% W, 78% H) inside FishingInc window
+        """
+        ocr_rel = self.telemetry.get_ocr_next_day_rel_pos()
+        with self._lock:
+            game = self._game
+            cfg = self._config
+
+        if ocr_rel is not None and game is not None:
+            return (game.rect.to_absolute(ocr_rel), "OCR")
+        if cfg.next_day_locked and game is not None and cfg.next_day_rel_pos is not None:
+            return (game.rect.to_absolute(cfg.next_day_rel_pos), "PIN F7")
+        if cfg.next_day_abs_pos is not None:
+            return (cfg.next_day_abs_pos, "PIN F7")
+        if game is not None:
+            return (
+                game.rect.proportional_point(DEFAULT_NEXT_DAY_X_RATIO, DEFAULT_NEXT_DAY_Y_RATIO),
+                "DEFAULT",
+            )
+        return (None, "NONE")
 
     def set_spot(self, point: Point, lock_spot: bool) -> None:
         with self._lock:
@@ -135,6 +181,15 @@ class BotStateStore:
             self._config.rel_pos = rel
             if lock_spot:
                 self._config.locked = True
+            snapshot_cfg = self._config.copy()
+        self._repo.save(snapshot_cfg)
+
+    def set_next_day_spot(self, point: Point) -> None:
+        with self._lock:
+            rel = self._game.rect.to_relative(point) if self._game else None
+            self._config.next_day_abs_pos = point
+            self._config.next_day_rel_pos = rel
+            self._config.next_day_locked = True
             snapshot_cfg = self._config.copy()
         self._repo.save(snapshot_cfg)
 
@@ -159,6 +214,7 @@ class BotStateStore:
             self._config.normalize()
             new_val = self._config.hold_duration
             snapshot_cfg = self._config.copy()
+        self.telemetry.set_reel_target(new_val)
         self._repo.save(snapshot_cfg)
         return new_val
 
@@ -174,6 +230,8 @@ class BotStateStore:
 
     def snapshot(self, cursor_pos: Point) -> BotSnapshot:
         target = self.resolve_target_pos()
+        next_day_pos, next_day_source = self.resolve_next_day_pos()
+        telemetry = self.telemetry.snapshot(next_day_source=next_day_source)
         with self._lock:
             run_sec = self._total_run_sec
             if self._active and self._session_start is not None:
@@ -182,6 +240,7 @@ class BotStateStore:
                 active=self._active,
                 game=self._game,
                 target_pos=target,
+                next_day_pos=next_day_pos,
                 cursor_pos=cursor_pos,
                 phase=self._phase,
                 phase_progress=self._phase_progress,
@@ -189,7 +248,9 @@ class BotStateStore:
                 cycles=self._cycles,
                 active_seconds=run_sec,
                 config=self._config.copy(),
+                telemetry=telemetry,
                 focus_check=self._options.focus_check,
+                overlay_visible=self._overlay_visible,
                 message=self._message,
                 message_level=self._message_level,
             )

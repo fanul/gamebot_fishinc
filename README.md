@@ -1,6 +1,6 @@
-# Fishing Inc - CMD Auto-Fishing Bot
+# Fishing Inc - Enterprise CMD Auto-Fishing Bot + HUD Telemetry Overlay
 
-Bot memancing otomatis berbasis **CMD (Command Prompt)** untuk game Steam **Fishing Inc (`FishingInc.exe`)**, dirancang dengan **Enterprise Hexagonal Architecture (Ports & Adapters)**, pure Python + Win32 API (tanpa dependensi eksternal), dan dilengkapi unit test otomatis serta integrasi **Trail-Code**.
+Bot memancing otomatis berbasis **CMD** + **HUD Overlay Transparan (Click-Through)** untuk game Steam **Fishing Inc (`FishingInc.exe`)**, dirancang dengan **Enterprise Hexagonal Architecture (Ports & Adapters)**, pure Python + Win32 API + Windows Built-in WinRT OCR (tanpa install library eksternal), dan terintegrasi **Trail-Code**.
 
 ## Cara Menjalankan
 
@@ -9,71 +9,72 @@ Bot memancing otomatis berbasis **CMD (Command Prompt)** untuk game Steam **Fish
    ```cmd
    python bot.py
    ```
-   atau sebagai modul Python:
-   ```cmd
-   set PYTHONPATH=src
-   python -m fishinc_bot
-   ```
-3. Arahkan kursor mouse ke titik air tempat ingin memancing di dalam game **Fishing Inc**.
-4. Tekan **`SPACE`** untuk mengaktifkan bot — tekan **`SPACE`** lagi kapan saja untuk mematikan.
+3. Arahkan kursor mouse ke titik air tempat ingin memancing di **Fishing Inc**, lalu tekan **`SPACE`**.
+4. *(Opsional)* Saat panel **Summary** muncul pertama kali, arahkan mouse ke tombol **Next Day** dan tekan **`F7`** untuk mengunci koordinatnya (atau biarkan **OCR Auto-Detect** menemukan tombol **Next Day** secara otomatis).
 
-## Arsitektur Enterprise (Hexagonal / Ports & Adapters)
-
-Setiap modul mengikuti **Single Responsibility Principle (SRP)** dengan ukuran LOC ringkas (~50–190 baris per file):
-
-```text
-gamebot_fishinc/
-├── bot.py                                  # Thin backward-compatible CLI launcher
-├── start_bot.bat                           # One-click Windows CMD launcher
-├── pyproject.toml                          # Packaging metadata
-├── src/fishinc_bot/
-│   ├── domain/                             # Layer 1: Pure Domain (zero OS/UI deps)
-│   │   ├── enums.py                        # ReelMode, FishingPhase, MessageLevel, HotkeyAction
-│   │   ├── models.py                       # Point, WindowRect, GameWindowInfo, BotConfig, BotSnapshot
-│   │   └── ports.py                        # Protocol interfaces (MousePort, WindowManagerPort, ...)
-│   ├── application/                        # Layer 2: Use Cases & Orchestration
-│   │   ├── state_store.py                  # Thread-safe BotStateStore & immutable snapshots
-│   │   ├── fishing_cycle.py                # FishingCycleRunner (Cast -> Bite -> Hook -> Reel -> Cooldown)
-│   │   └── orchestrator.py                 # BotOrchestrator (hotkey dispatch, lifecycle, focus guard)
-│   ├── infrastructure/                     # Layer 3: OS & Persistence Adapters
-│   │   ├── config_repository.py            # Atomic JsonConfigRepository
-│   │   └── win32/
-│   │       ├── bindings.py                 # 64-bit safe Win32 ctypes ABI definitions
-│   │       ├── console.py                  # DPI awareness (Per-Monitor V2) & ANSI VT console
-│   │       ├── mouse.py                    # Win32MouseAdapter (SendInput + guaranteed auto-release)
-│   │       ├── window_manager.py           # FishingInc.exe discovery, focus tracking, cursor
-│   │       └── hotkey_hook.py              # WH_KEYBOARD_LL hook (blocks Space leak into game)
-│   └── presentation/                       # Layer 4: CLI Composition Root & CMD UI
-│       ├── cli.py                          # Argparse CLI & Dependency Injection wiring
-│       └── dashboard.py                    # Flicker-free ANSI CMD dashboard renderer
-└── tests/                                  # Deterministic unit tests (zero external deps)
-```
-
-## Alur Memancing Bot
+## Alur Memancing & Siklus Harian (4x Quota → Summary → Next Day)
 
 1. **Cast:** Klik kiri pada koordinat air target.
 2. **Wait Bite (`1.00s`):** Menunggu ikan menyambar (default `1.0` detik).
 3. **Hook:** Klik kiri cepat untuk mengaitkan ikan + jeda `0.10s`.
-4. **Hold Reel (`3.00s`):** Klik kiri **tahan** selama durasi reel lalu lepas (atau mode **Rapid Click** via `F5`).
-5. **Cooldown (`0.50s`):** Jeda singkat sebelum lemparan berikutnya.
+4. **Hold Reel (`3.00s`):** Klik kiri **tahan** untuk mengisi gauge reel (atau mode **Rapid Click** via `F5`), sembari melacak **Kondisi Reel** dan **Max Reel**.
+5. **Quota Check (`4/4`):** Setelah siklus mencapai quota harian (default **4x**, sinkron otomatis dengan quota di tengah layar via OCR) atau panel **Summary** terdeteksi:
+   - **Wait Summary (`1.20s`):** Menunggu animasi panel Summary tampil penuh.
+   - **Click Next Day:** Klik tombol **Next Day** (prioritas: **OCR Bounding Box** → **Pin `F7`** → **Fallback 50%, 78%**).
+   - **Next Day Cooldown (`1.00s`):** Reset quota ke `0/4`, tambah `Day #`, dan langsung lanjut memancing!
+
+## Telemetri Live (HUD Overlay Click-Through & CMD Dashboard)
+
+Overlay transparan (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE`) menempel di pojok kiri atas jendela `FishingInc` tanpa mengganggu klik mouse atau fokus game:
+
+- **Aktivitas Bot:** Status `RUNNING / PAUSED`, fase saat ini, progress bar & countdown.
+- **Keuangan:** Saldo live (`$...`) + selisih profit sesi (`+$...`) dibaca lewat Windows WinRT OCR.
+- **Quota & Day:** Progres harian (`2/4 ●●○○`), `Day #N`, dan jumlah hari selesai.
+- **Kondisi Reel & Max Reel:** Status reel (`LEMPAR`, `MENARIK`, `MAX REEL`, `TERTANGKAP`), timer reel aktif vs target, dan rekor Peak/Max Reel.
+- **Kondisi Tertangkap:** Status tangkapan terakhir (termasuk rarity/Perfect jika terdeteksi OCR), total tangkapan, dan estimasi tangkapan/jam.
 
 ## Daftar Hotkey
 
 | Tombol | Fungsi |
 |---|---|
-| **`SPACE`** | **Toggle ON / OFF bot** (mencegah Space bocor ke game, normal di aplikasi lain saat OFF) |
-| **`F8`** | Kunci koordinat memancing di posisi mouse saat ini (relatif terhadap jendela game) |
-| **`F9`** | Lepas kunci koordinat (mode auto-ambil posisi mouse saat tekan `SPACE`) |
-| **`F1` / `F2`** | Kurangi / tambah **Bite Delay** (`-0.1s` / `+0.1s`) secara live |
-| **`F3` / `F4`** | Kurangi / tambah **Hold Duration** (`-0.25s` / `+0.25s`) secara live |
+| **`SPACE`** | **Toggle ON / OFF bot** (otomatis mencegah Space bocor ke game) |
+| **`F6`** | Tampilkan / sembunyikan **HUD Overlay Transparan** |
+| **`F7`** | Kunci koordinat tombol **Next Day** di posisi kursor saat ini (relatif terhadap jendela game) |
+| **`F8`** | Kunci koordinat spot memancing di posisi kursor saat ini |
+| **`F9`** | Lepas kunci spot memancing (mode auto-kursor saat tekan `SPACE`) |
+| **`F1` / `F2`** | Kurangi / tambah **Bite Delay** (`-0.1s` / `+0.1s`) |
+| **`F3` / `F4`** | Kurangi / tambah **Hold Duration** (`-0.25s` / `+0.25s`) |
 | **`F5`** | Ganti mode reel: **HOLD (Klik Tahan)** ↔ **RAPID CLICK** |
-| **`F10`** | Keluar dari bot dengan aman (atau `Ctrl+C` di CMD) |
+| **`F10`** | Keluar bot dengan aman (atau `Ctrl+C`) |
 
-## Menjalankan Unit Test & Trail-Code
+## Opsi CLI
+
+```cmd
+python bot.py --bite 1.0 --hold 3.0 --quota 4 --summary-delay 1.2 --next-day-delay 1.0
+```
+
+- `--quota N` : Target siklus per hari sebelum Summary/Next Day (default `4`)
+- `--summary-delay S` : Jeda sebelum klik Next Day saat panel Summary muncul (default `1.2`)
+- `--next-day-delay S` : Jeda transisi setelah klik Next Day (default `1.0`)
+- `--no-next-day` : Matikan auto-klik Next Day
+- `--no-overlay` : Jalankan tanpa HUD Overlay
+- `--no-ocr` : Matikan pembacaan OCR layar
+
+## Arsitektur Enterprise (Hexagonal / Ports & Adapters)
+
+```text
+src/fishinc_bot/
+├── domain/          # Pure models, enums, ports (Protocol), OCR telemetry parser
+├── application/     # BotStateStore, TelemetryTracker, FishingCycleRunner, BotOrchestrator
+├── infrastructure/  # JsonConfigRepository, Win32 SendInput/Hook/Window/GDI/WinRT-OCR/Tk-Overlay
+└── presentation/    # CLI Composition Root (DI) & Flicker-free ANSI CMD Dashboard
+```
+
+## Menjalankan Test & Trail-Code
 
 ```cmd
 set PYTHONPATH=src
 python -m unittest discover -s tests -v
-trail status
 trail build --check
+trail status
 ```

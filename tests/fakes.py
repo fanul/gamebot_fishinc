@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from fishinc_bot.domain.enums import HotkeyAction
-from fishinc_bot.domain.models import BotConfig, GameWindowInfo, Point, WindowRect
+from fishinc_bot.domain.models import BotConfig, GameWindowInfo, OcrLine, Point, WindowRect
 
 
 class FakeClock:
@@ -148,3 +148,43 @@ class FakeRenderer:
 
     def teardown(self) -> None:
         self.teardown_called = True
+
+
+class FakeScreenTelemetry:
+    """In-memory ScreenTelemetryPort returning pre-configured OCR lines."""
+
+    def __init__(self, lines: Optional[list[OcrLine]] = None) -> None:
+        self.lines = lines
+        self.closed = False
+
+    @property
+    def is_ready(self) -> bool:
+        return True
+
+    def capture_ocr_lines(self, game: GameWindowInfo) -> Optional[list[OcrLine]]:
+        return self.lines
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeOverlay:
+    """In-memory OverlayPort recording visibility and snapshots."""
+
+    def __init__(self) -> None:
+        self.started = False
+        self.stopped = False
+        self.visible = True
+        self.snapshots: list[object] = []
+
+    def start(self) -> None:
+        self.started = True
+
+    def update(self, snapshot: object) -> None:
+        self.snapshots.append(snapshot)
+
+    def set_visible(self, visible: bool) -> None:
+        self.visible = visible
+
+    def stop(self) -> None:
+        self.stopped = True
