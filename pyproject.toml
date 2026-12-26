@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fishinc-bot"
+version = "2.0.0"
+description = "Enterprise CMD Auto-Fishing Bot for Fishing Inc (FishingInc.exe)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+fishinc-bot = "fishinc_bot.presentation.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
