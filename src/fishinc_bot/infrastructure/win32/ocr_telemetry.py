@@ -1,4 +1,4 @@
-"""Win32 screen capture + persistent Windows WinRT OCR telemetry adapter."""
+"""Fast Win32 downscaled ROI capture + persistent Windows WinRT OCR telemetry adapter."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 from typing import Optional
 
 from fishinc_bot.domain.models import GameWindowInfo, OcrLine
@@ -17,19 +18,25 @@ WORKER_SCRIPT = Path(__file__).resolve().with_name("ocr_worker.ps1")
 
 
 class Win32OcrTelemetryAdapter:
-    """Captures FishingInc frames and runs persistent WinRT OCR without external packages."""
+    """Captures downscaled/ROI FishingInc frames and runs persistent WinRT OCR (~30-60ms)."""
 
-    def __init__(self, enabled: bool = True) -> None:
+    def __init__(self, enabled: bool = True, max_width: int = 960) -> None:
         self._enabled = enabled
+        self._max_width = max_width
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen[str]] = None
         self._ready = False
+        self._last_latency_ms = 0.0
         self._tmp_dir = Path(tempfile.gettempdir()) / "fishinc_bot_ocr"
         self._frame_path = self._tmp_dir / "frame.bmp"
 
     @property
     def is_ready(self) -> bool:
         return self._enabled and self._ready
+
+    @property
+    def last_latency_ms(self) -> float:
+        return self._last_latency_ms
 
     def _ensure_worker(self) -> bool:
         if not self._enabled:
@@ -69,8 +76,16 @@ class Win32OcrTelemetryAdapter:
             self._terminate_proc()
         return self._ready
 
-    def analyze_image_file(self, image_path: Path) -> Optional[list[OcrLine]]:
-        """Run WinRT OCR on an image file on disk and return parsed OcrLine objects."""
+    def analyze_image_file(
+        self,
+        image_path: Path,
+        offset_x: int = 0,
+        offset_y: int = 0,
+        scale_x: float = 1.0,
+        scale_y: float = 1.0,
+    ) -> Optional[list[OcrLine]]:
+        """Run persistent WinRT OCR on an image file and remap boxes to window coordinates."""
+        t0 = time.monotonic()
         with self._lock:
             if not self._ensure_worker():
                 return None
@@ -87,13 +102,14 @@ class Win32OcrTelemetryAdapter:
                 raw_items = payload.get("lines") or []
                 if isinstance(raw_items, dict):
                     raw_items = [raw_items]
+                self._last_latency_ms = round((time.monotonic() - t0) * 1000.0, 1)
                 return [
                     OcrLine(
                         text=str(item.get("text", "")),
-                        x=int(item.get("x", 0)),
-                        y=int(item.get("y", 0)),
-                        width=int(item.get("w", 1)),
-                        height=int(item.get("h", 1)),
+                        x=offset_x + int(round(int(item.get("x", 0)) * scale_x)),
+                        y=offset_y + int(round(int(item.get("y", 0)) * scale_y)),
+                        width=max(1, int(round(int(item.get("w", 1)) * scale_x))),
+                        height=max(1, int(round(int(item.get("h", 1)) * scale_y))),
                     )
                     for item in raw_items
                 ]
@@ -101,12 +117,29 @@ class Win32OcrTelemetryAdapter:
                 self._terminate_proc()
                 return None
 
-    def capture_ocr_lines(self, game: GameWindowInfo) -> Optional[list[OcrLine]]:
+    def capture_ocr_lines(
+        self,
+        game: GameWindowInfo,
+        region: Optional[tuple[float, float, float, float]] = None,
+    ) -> Optional[list[OcrLine]]:
         if not self._enabled:
             return None
-        if not capture_window_bmp(game, self._frame_path):
+        meta = capture_window_bmp(
+            game,
+            self._frame_path,
+            region=region,
+            max_width=self._max_width,
+        )
+        if meta is None:
             return None
-        return self.analyze_image_file(self._frame_path)
+        off_x, off_y, scale_x, scale_y = meta
+        return self.analyze_image_file(
+            self._frame_path,
+            offset_x=off_x,
+            offset_y=off_y,
+            scale_x=scale_x,
+            scale_y=scale_y,
+        )
 
     def _terminate_proc(self) -> None:
         if self._proc is not None:

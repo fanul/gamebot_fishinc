@@ -1,4 +1,4 @@
-"""Pure Win32 GDI screen capture writing standard 32-bit BMP files for WinRT OCR."""
+"""Fast Win32 GDI in-memory BGRA capture and downscaled ROI BMP writer for WinRT OCR."""
 
 from __future__ import annotations
 
@@ -6,6 +6,9 @@ import ctypes
 from ctypes import wintypes
 from pathlib import Path
 import struct
+from typing import Optional
+
+import numpy as np
 
 from fishinc_bot.domain.models import GameWindowInfo
 
@@ -82,36 +85,28 @@ gdi32.DeleteDC.restype = wintypes.BOOL
 
 
 def write_bgra_bmp(path: Path, width: int, height: int, bgra_bytes: bytes) -> None:
-    """Write raw bottom-up 32-bit BGRA pixel bytes into a valid Windows BMP file."""
+    """Write bottom-up 32-bit BGRA pixel bytes into a valid Windows BMP file."""
     file_size = 14 + 40 + len(bgra_bytes)
     file_header = struct.pack("<2sIHHI", b"BM", file_size, 0, 0, 54)
     info_header = struct.pack(
-        "<IiiHHIIiiII",
-        40,
-        width,
-        height,
-        1,
-        32,
-        0,
-        len(bgra_bytes),
-        0,
-        0,
-        0,
-        0,
+        "<IiiHHIIiiII", 40, width, height, 1, 32, 0, len(bgra_bytes), 0, 0, 0, 0
     )
     path.write_bytes(file_header + info_header + bgra_bytes)
 
 
-def capture_window_bmp(game: GameWindowInfo, output_path: Path) -> bool:
-    """Capture the visible game window rectangle into a 32-bit BMP file."""
-    rect = game.rect
-    width, height = rect.width, rect.height
+def capture_rect_bgra(
+    left: int,
+    top: int,
+    width: int,
+    height: int,
+    fallback_hwnd: int = 0,
+) -> Optional[bytes]:
+    """Capture an arbitrary screen rectangle directly into bottom-up BGRA bytes."""
     if width <= 0 or height <= 0:
-        return False
-
+        return None
     screen_dc = user32.GetDC(None)
     if not screen_dc:
-        return False
+        return None
 
     mem_dc = None
     bitmap = None
@@ -119,17 +114,17 @@ def capture_window_bmp(game: GameWindowInfo, output_path: Path) -> bool:
     try:
         mem_dc = gdi32.CreateCompatibleDC(screen_dc)
         if not mem_dc:
-            return False
+            return None
         bitmap = gdi32.CreateCompatibleBitmap(screen_dc, width, height)
         if not bitmap:
-            return False
+            return None
         old_obj = gdi32.SelectObject(mem_dc, bitmap)
 
-        ok = bool(gdi32.BitBlt(mem_dc, 0, 0, width, height, screen_dc, rect.left, rect.top, SRCCOPY))
+        ok = bool(gdi32.BitBlt(mem_dc, 0, 0, width, height, screen_dc, left, top, SRCCOPY))
+        if not ok and fallback_hwnd:
+            ok = bool(user32.PrintWindow(fallback_hwnd, mem_dc, PW_RENDERFULLCONTENT))
         if not ok:
-            ok = bool(user32.PrintWindow(game.hwnd, mem_dc, PW_RENDERFULLCONTENT))
-        if not ok:
-            return False
+            return None
 
         bmi = BITMAPINFO()
         bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
@@ -141,11 +136,7 @@ def capture_window_bmp(game: GameWindowInfo, output_path: Path) -> bool:
 
         buf = ctypes.create_string_buffer(width * height * 4)
         rows = gdi32.GetDIBits(mem_dc, bitmap, 0, height, buf, ctypes.byref(bmi), DIB_RGB_COLORS)
-        if rows != height:
-            return False
-
-        write_bgra_bmp(output_path, width, height, buf.raw)
-        return True
+        return buf.raw if rows == height else None
     finally:
         if old_obj and mem_dc:
             gdi32.SelectObject(mem_dc, old_obj)
@@ -154,3 +145,50 @@ def capture_window_bmp(game: GameWindowInfo, output_path: Path) -> bool:
         if mem_dc:
             gdi32.DeleteDC(mem_dc)
         user32.ReleaseDC(None, screen_dc)
+
+
+def capture_window_bmp(
+    game: GameWindowInfo,
+    output_path: Path,
+    region: Optional[tuple[float, float, float, float]] = None,
+    max_width: int = 960,
+) -> Optional[tuple[int, int, float, float]]:
+    """
+    Capture the game window (or fractional ROI) as a fast downscaled BMP for WinRT OCR.
+    Returns (offset_x, offset_y, scale_x, scale_y) to remap OCR boxes to full window pixels.
+    """
+    rect = game.rect
+    if rect.width <= 0 or rect.height <= 0:
+        return None
+
+    if region is not None:
+        rx0, ry0, rx1, ry1 = region
+        off_x = max(0, int(rect.width * rx0))
+        off_y = max(0, int(rect.height * ry0))
+        cap_w = max(32, int(rect.width * (rx1 - rx0)))
+        cap_h = max(32, int(rect.height * (ry1 - ry0)))
+        cap_w = min(cap_w, rect.width - off_x)
+        cap_h = min(cap_h, rect.height - off_y)
+    else:
+        off_x, off_y, cap_w, cap_h = 0, 0, rect.width, rect.height
+
+    raw = capture_rect_bgra(
+        rect.left + off_x,
+        rect.top + off_y,
+        cap_w,
+        cap_h,
+        fallback_hwnd=game.hwnd if region is None else 0,
+    )
+    if raw is None:
+        return None
+
+    step = max(1, cap_w // max_width) if max_width > 0 and cap_w > max_width else 1
+    if step > 1:
+        arr = np.frombuffer(raw, dtype=np.uint8).reshape((cap_h, cap_w, 4))
+        small = np.ascontiguousarray(arr[::step, ::step, :])
+        out_h, out_w = small.shape[0], small.shape[1]
+        write_bgra_bmp(output_path, out_w, out_h, small.tobytes())
+        return (off_x, off_y, cap_w / float(out_w), cap_h / float(out_h))
+
+    write_bgra_bmp(output_path, cap_w, cap_h, raw)
+    return (off_x, off_y, 1.0, 1.0)

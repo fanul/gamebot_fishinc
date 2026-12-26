@@ -70,14 +70,40 @@ class HotkeyListenerPort(Protocol):
 
 
 class ScreenTelemetryPort(Protocol):
-    """Port for capturing the game screen and extracting OCR text lines."""
+    """Port for capturing the game screen and extracting Fast OCR text lines."""
 
     @property
     def is_ready(self) -> bool: ...
 
-    def capture_ocr_lines(self, game: GameWindowInfo) -> Optional[list[OcrLine]]: ...
+    @property
+    def last_latency_ms(self) -> float: ...
+
+    def capture_ocr_lines(
+        self,
+        game: GameWindowInfo,
+        region: Optional[tuple[float, float, float, float]] = None,
+    ) -> Optional[list[OcrLine]]: ...
 
     def close(self) -> None: ...
+
+
+class VisionPort(Protocol):
+    """Port for ultra-fast in-memory pixel/motion sensing around the bobber and HUD."""
+
+    def capture_bobber_patch(
+        self,
+        game: GameWindowInfo,
+        aim: Point,
+        radius: int = 75,
+    ) -> Optional[object]: ...
+
+    def capture_window_thumb(
+        self,
+        game: GameWindowInfo,
+        size: tuple[int, int] = (160, 90),
+    ) -> Optional[object]: ...
+
+    def frame_diff_stats(self, frame_a: object, frame_b: object) -> tuple[float, float]: ...
 
 
 class OverlayPort(Protocol):

@@ -10,7 +10,7 @@ from typing import Optional, Sequence
 
 from fishinc_bot.application.orchestrator import BotOrchestrator
 from fishinc_bot.application.state_store import BotStateStore
-from fishinc_bot.domain.enums import ReelMode
+from fishinc_bot.domain.enums import ReelMode, TimingMode
 from fishinc_bot.domain.models import BotConfig, RuntimeOptions
 from fishinc_bot.infrastructure.config_repository import JsonConfigRepository
 from fishinc_bot.presentation.dashboard import AnsiDashboardRenderer
@@ -24,16 +24,40 @@ def build_parser() -> argparse.ArgumentParser:
         description="CMD Auto-Fishing Bot untuk Fishing Inc (FishingInc.exe)",
     )
     parser.add_argument(
+        "--timing",
+        choices=[TimingMode.ADAPTIVE.value, TimingMode.FIXED.value],
+        default=None,
+        help="Strategi timing: 'adaptive' (Vision+Fast OCR dinamis) atau 'fixed' (timer tetap)",
+    )
+    parser.add_argument(
         "--bite",
         type=float,
         default=None,
-        help="Jeda antara klik lempar & klik hook dalam detik (default: 1.0)",
+        help="Jeda tetap mode fixed antara lempar & hook dalam detik (default: 1.0)",
+    )
+    parser.add_argument(
+        "--bite-max",
+        type=float,
+        default=None,
+        help="Batas maksimal tunggu gigitan mode adaptive dalam detik (default: 4.5)",
+    )
+    parser.add_argument(
+        "--sensitivity",
+        type=float,
+        default=None,
+        help="Sensitivitas deteksi gerakan/splash gigitan (default: 2.6, makin kecil makin sensitif)",
     )
     parser.add_argument(
         "--hold",
         type=float,
         default=None,
-        help="Durasi klik tahan untuk reel ikan dalam detik (default: 3.0)",
+        help="Durasi klik tahan mode fixed dalam detik (default: 3.0)",
+    )
+    parser.add_argument(
+        "--hold-max",
+        type=float,
+        default=None,
+        help="Batas maksimal klik tahan ikan besar mode adaptive dalam detik (default: 7.0)",
     )
     parser.add_argument(
         "--hook-gap",
@@ -117,10 +141,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def apply_cli_overrides(config: BotConfig, args: argparse.Namespace) -> BotConfig:
+    if args.timing is not None:
+        config.timing_mode = TimingMode.from_raw(args.timing)
     if args.bite is not None:
         config.bite_delay = args.bite
+    if args.bite_max is not None:
+        config.bite_max_wait = args.bite_max
+    if args.sensitivity is not None:
+        config.bite_sensitivity = args.sensitivity
     if args.hold is not None:
         config.hold_duration = args.hold
+    if args.hold_max is not None:
+        config.hold_max_duration = args.hold_max
     if args.hook_gap is not None:
         config.hook_to_hold_delay = args.hook_gap
     if args.cooldown is not None:
@@ -157,6 +189,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         Win32HotkeyListener,
         Win32MouseAdapter,
         Win32OcrTelemetryAdapter,
+        Win32VisionAdapter,
         Win32WindowManager,
         enable_ansi_console,
         enable_dpi_awareness,
@@ -184,6 +217,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         renderer=AnsiDashboardRenderer(ansi_enabled=ansi_ok),
         state=state,
         telemetry_port=Win32OcrTelemetryAdapter(enabled=options.ocr_enabled),
+        vision=Win32VisionAdapter(),
         overlay=TkHudOverlay(enabled=options.overlay_enabled),
     )
 

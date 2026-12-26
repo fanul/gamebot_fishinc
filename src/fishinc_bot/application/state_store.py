@@ -7,7 +7,7 @@ import time
 from typing import Callable, Optional
 
 from fishinc_bot.application.telemetry_tracker import TelemetryTracker
-from fishinc_bot.domain.enums import FishingPhase, MessageLevel, ReelMode, ReelStatus
+from fishinc_bot.domain.enums import FishingPhase, MessageLevel, ReelMode, ReelStatus, TimingMode
 from fishinc_bot.domain.models import (
     BotConfig,
     BotSnapshot,
@@ -209,24 +209,36 @@ class BotStateStore:
             snapshot_cfg = self._config.copy()
         self._repo.save(snapshot_cfg)
 
-    def adjust_bite_delay(self, delta: float) -> float:
+    def adjust_bite_delay(self, delta: float) -> tuple[str, float]:
         with self._lock:
-            self._config.bite_delay += delta
-            self._config.normalize()
-            new_val = self._config.bite_delay
+            if self._config.timing_mode == TimingMode.ADAPTIVE:
+                step = 0.25 if delta > 0 else -0.25
+                self._config.bite_max_wait += step
+                self._config.normalize()
+                label, new_val = "Max Bite Wait", self._config.bite_max_wait
+            else:
+                self._config.bite_delay += delta
+                self._config.normalize()
+                label, new_val = "Bite Delay", self._config.bite_delay
             snapshot_cfg = self._config.copy()
         self._repo.save(snapshot_cfg)
-        return new_val
+        return (label, new_val)
 
-    def adjust_hold_duration(self, delta: float) -> float:
+    def adjust_hold_duration(self, delta: float) -> tuple[str, float]:
         with self._lock:
-            self._config.hold_duration += delta
-            self._config.normalize()
-            new_val = self._config.hold_duration
+            if self._config.timing_mode == TimingMode.ADAPTIVE:
+                step = 0.50 if delta > 0 else -0.50
+                self._config.hold_max_duration += step
+                self._config.normalize()
+                label, new_val = "Max Reel Hold", self._config.hold_max_duration
+            else:
+                self._config.hold_duration += delta
+                self._config.normalize()
+                label, new_val = "Hold Duration", self._config.hold_duration
             snapshot_cfg = self._config.copy()
         self.telemetry.set_reel_target(new_val)
         self._repo.save(snapshot_cfg)
-        return new_val
+        return (label, new_val)
 
     def toggle_reel_mode(self) -> ReelMode:
         with self._lock:
@@ -235,6 +247,24 @@ class BotStateStore:
             )
             new_mode = self._config.reel_mode
             snapshot_cfg = self._config.copy()
+        self._repo.save(snapshot_cfg)
+        return new_mode
+
+    def toggle_timing_mode(self) -> TimingMode:
+        with self._lock:
+            self._config.timing_mode = (
+                TimingMode.FIXED
+                if self._config.timing_mode == TimingMode.ADAPTIVE
+                else TimingMode.ADAPTIVE
+            )
+            new_mode = self._config.timing_mode
+            reel_target = (
+                self._config.hold_max_duration
+                if new_mode == TimingMode.ADAPTIVE
+                else self._config.hold_duration
+            )
+            snapshot_cfg = self._config.copy()
+        self.telemetry.set_reel_target(reel_target)
         self._repo.save(snapshot_cfg)
         return new_mode
 

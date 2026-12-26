@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 
-from fishinc_bot.domain.enums import MessageLevel, ReelMode
+from fishinc_bot.domain.enums import MessageLevel, ReelMode, TimingMode
 from fishinc_bot.domain.models import BotSnapshot
 from fishinc_bot.domain.telemetry_parser import format_currency
 
@@ -84,37 +84,53 @@ class AnsiDashboardRenderer:
         )
 
         delta = f" ({format_currency(tel.money_delta)})" if tel.money_delta != 0 else ""
-        ocr_badge = self._color("OCR:ON", "1;32") if tel.ocr_active else self._color("OCR:STANDBY", "33")
+        lat = f" {tel.ocr_latency_ms:.0f}ms" if tel.ocr_latency_ms > 0 else ""
+        ocr_badge = self._color(f"OCR:ON{lat}", "1;32") if tel.ocr_active else self._color("OCR:STANDBY", "33")
         hud_badge = self._color("HUD:ON", "1;36") if snap.overlay_visible else self._color("HUD:OFF", "90")
+        eng_badge = (
+            self._color("ADAPTIVE (Vision+OCR)", "1;36")
+            if cfg.timing_mode == TimingMode.ADAPTIVE
+            else self._color("FIXED (Timer)", "33")
+        )
         pips = "●" * min(tel.quota_done, tel.quota_total) + "○" * max(0, tel.quota_total - tel.quota_done)
 
         msg_code = MESSAGE_COLORS.get(snap.message_level, "37")
-        sep = self._color("=" * 72, "90")
-        thin = self._color("-" * 72, "90")
-        bite_str = f"{cfg.bite_delay:.2f}s"
-        hold_str = f"{cfg.hold_duration:.2f}s"
+        sep = self._color("=" * 74, "90")
+        thin = self._color("-" * 74, "90")
+        if cfg.timing_mode == TimingMode.ADAPTIVE:
+            tune_line = (
+                f"  Fine-Tuning  : MaxBite {self._color(f'{cfg.bite_max_wait:.2f}s', '1;33')} (F1/F2)"
+                f" | MaxHold {self._color(f'{cfg.hold_max_duration:.2f}s', '1;33')} (F3/F4)"
+                f" | Mode: {self._color(mode_str, '1;35')} (F5)"
+            )
+        else:
+            tune_line = (
+                f"  Fine-Tuning  : Bite {self._color(f'{cfg.bite_delay:.2f}s', '1;33')} (F1/F2)"
+                f" | Hold {self._color(f'{cfg.hold_duration:.2f}s', '1;33')} (F3/F4)"
+                f" | Mode: {self._color(mode_str, '1;35')} (F5)"
+            )
 
         lines = [
             sep,
-            self._color("   FISHING INC - ENTERPRISE AUTO BOT", "1;36") + "           " + status_badge,
+            self._color("   FISHING INC - ADAPTIVE AUTO BOT", "1;36") + "             " + status_badge,
             sep,
             f"  Proses Game  : {game_line}",
             f"  Spot Pancing : {coord_line}  |  Mouse: ({snap.cursor_pos.x}, {snap.cursor_pos.y})",
             f"  Next Day Btn : {nd_coord}  |  Auto:{nd_mode}  |  Marker(F11): {nd_marker}",
             thin,
             f"  Aktivitas    : {self._color(phase_detail, '1;37')}",
-            f"  Keuangan     : {self._color(tel.money_text + delta, '1;33')}   |   {ocr_badge}   |   {hud_badge}",
-            f"  Quota Harian : {self._color(f'{tel.quota_done}/{tel.quota_total} {pips}', '1;32')}   |   Day #{tel.day_number} (Selesai: {tel.days_completed})",
-            f"  Kondisi Reel : {self._color(tel.reel_status.value, '1;35')} ({tel.reel_fill_pct:.0f}%)   |   Max Reel: {tel.reel_elapsed:.2f}s / {tel.reel_target:.2f}s (Peak {tel.max_reel_recorded:.2f}s)",
-            f"  Tertangkap   : {self._color(tel.last_catch_status, '1;32')}   |   Total: {tel.total_caught}   |   Durasi: {self.format_duration(snap.active_seconds)}",
+            f"  Engine/Layar : {eng_badge}  |  State: {self._color(tel.screen_state.value, '1;37')}  |  {ocr_badge}  |  {hud_badge}",
+            f"  Keuangan     : {self._color(tel.money_text + delta, '1;33')}   |   Quota: {self._color(f'{tel.quota_done}/{tel.quota_total} {pips}', '1;32')}  (Day #{tel.day_number}, Done:{tel.days_completed})",
+            f"  Kondisi Reel : {self._color(tel.reel_status.value, '1;35')} ({tel.reel_fill_pct:.0f}%)  |  Last Bite:{tel.last_bite_sec:.2f}s[{tel.bite_trigger_source}]  Last Reel:{tel.last_reel_sec:.2f}s[{tel.reel_stop_source}]",
+            f"  Max Reel/Log : Peak {tel.max_reel_recorded:.2f}s  |  {self._color(tel.last_catch_status, '1;32')}  |  Total: {tel.total_caught}  |  {self.format_duration(snap.active_seconds)}",
             thin,
-            f"  Bite Delay   : {self._color(bite_str, '1;33')} (F1/F2)  |  Hold: {self._color(hold_str, '1;33')} (F3/F4)  |  Mode: {self._color(mode_str, '1;35')} (F5)",
-            f"  Timing Lain  : HookGap {cfg.hook_to_hold_delay:.2f}s | Cooldown {cfg.cycle_delay:.2f}s | Summary {cfg.summary_delay:.2f}s | FocusGuard {'ON' if snap.focus_check else 'OFF'}",
+            tune_line,
+            f"  Timing Lain  : HookGap {cfg.hook_to_hold_delay:.2f}s | Cooldown {cfg.cycle_delay:.2f}s | Sens {cfg.bite_sensitivity:.1f}x | FocusGuard {'ON' if snap.focus_check else 'OFF'}",
             thin,
             self._color("  HOTKEY:", "1;37"),
-            "    [SPACE] Toggle ON/OFF | [F6] Toggle HUD       | [F7] Kunci Next Day",
-            "    [F11] Show Next Day   | [F8] Kunci Spot Air   | [F9] Lepas Kunci Spot",
-            "    [F1/F2] Bite Delay    | [F3/F4] Hold Duration | [F5] HOLD/RAPID | [F10] Exit",
+            "    [SPACE] Toggle ON/OFF | [INS] Adaptive/Fixed  | [F6] Toggle HUD",
+            "    [F7] Kunci Next Day   | [F11] Show Next Day   | [F8/F9] Pin/Unpin Spot",
+            "    [F1/F2] Bite Tuning   | [F3/F4] Hold Tuning   | [F5] HOLD/RAPID | [F10] Exit",
             thin,
             f"  Status: {self._color(snap.message, msg_code)}",
             sep,

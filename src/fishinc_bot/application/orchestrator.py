@@ -8,23 +8,24 @@ from typing import Callable, Optional
 
 from fishinc_bot.application.fishing_cycle import FishingCycleRunner
 from fishinc_bot.application.state_store import BotStateStore
-from fishinc_bot.domain.enums import HotkeyAction, MessageLevel, ReelMode
+from fishinc_bot.domain.enums import HotkeyAction, MessageLevel, ReelMode, TimingMode
 from fishinc_bot.domain.ports import (
     DashboardRendererPort,
     HotkeyListenerPort,
     MousePort,
     OverlayPort,
     ScreenTelemetryPort,
+    VisionPort,
     WindowManagerPort,
 )
 from fishinc_bot.domain.telemetry_parser import parse_ocr_lines
 
 
 class BotOrchestrator:
-    """Wires hotkey commands, window discovery, fishing cycles, OCR telemetry, and HUD."""
+    """Wires hotkey commands, window discovery, adaptive cycles, Fast OCR, and HUD."""
 
     GAME_SCAN_INTERVAL_SEC = 1.0
-    TELEMETRY_SCAN_INTERVAL_SEC = 0.9
+    TELEMETRY_SCAN_INTERVAL_SEC = 0.85
     UI_REFRESH_INTERVAL_SEC = 0.1
 
     def __init__(
@@ -35,6 +36,7 @@ class BotOrchestrator:
         renderer: DashboardRendererPort,
         state: BotStateStore,
         telemetry_port: Optional[ScreenTelemetryPort] = None,
+        vision: Optional[VisionPort] = None,
         overlay: Optional[OverlayPort] = None,
         clock: Callable[[], float] = time.monotonic,
         sleeper: Callable[[float], None] = time.sleep,
@@ -45,6 +47,7 @@ class BotOrchestrator:
         self._renderer = renderer
         self._state = state
         self._telemetry_port = telemetry_port
+        self._vision = vision
         self._overlay = overlay
         self._clock = clock
         self._sleeper = sleeper
@@ -55,6 +58,8 @@ class BotOrchestrator:
             windows=windows,
             state=state,
             stop_event=self.stop_event,
+            vision=vision,
+            telemetry_port=telemetry_port,
             clock=clock,
             sleeper=sleeper,
         )
@@ -73,10 +78,13 @@ class BotOrchestrator:
             return False
         lines = self._telemetry_port.capture_ocr_lines(game)
         if lines is None:
-            self._state.telemetry.set_ocr_active(self._telemetry_port.is_ready)
+            self._state.telemetry.set_ocr_active(
+                self._telemetry_port.is_ready,
+                latency_ms=self._telemetry_port.last_latency_ms,
+            )
             return False
         parsed = parse_ocr_lines(lines, game.rect)
-        self._state.telemetry.apply_ocr(parsed)
+        self._state.telemetry.apply_ocr(parsed, latency_ms=self._telemetry_port.last_latency_ms)
         return True
 
     def capture_cursor_spot(self, lock_spot: bool) -> bool:
@@ -192,18 +200,22 @@ class BotOrchestrator:
                 "Kunci koordinat dilepas (sekarang ikut posisi kursor saat tekan SPACE).",
                 MessageLevel.INFO,
             )
+        elif action == HotkeyAction.TOGGLE_TIMING_MODE:
+            mode = self._state.toggle_timing_mode()
+            label = "ADAPTIVE (Vision+OCR)" if mode == TimingMode.ADAPTIVE else "FIXED (Timer)"
+            self._state.set_message(f"Mode Timing diubah ke: {label} (INS).")
         elif action == HotkeyAction.DECREASE_BITE_DELAY:
-            val = self._state.adjust_bite_delay(-0.1)
-            self._state.set_message(f"Bite Delay diubah menjadi {val:.2f} detik.")
+            label, val = self._state.adjust_bite_delay(-0.1)
+            self._state.set_message(f"{label} diubah menjadi {val:.2f} detik.")
         elif action == HotkeyAction.INCREASE_BITE_DELAY:
-            val = self._state.adjust_bite_delay(+0.1)
-            self._state.set_message(f"Bite Delay diubah menjadi {val:.2f} detik.")
+            label, val = self._state.adjust_bite_delay(+0.1)
+            self._state.set_message(f"{label} diubah menjadi {val:.2f} detik.")
         elif action == HotkeyAction.DECREASE_HOLD_DURATION:
-            val = self._state.adjust_hold_duration(-0.25)
-            self._state.set_message(f"Hold Duration diubah menjadi {val:.2f} detik.")
+            label, val = self._state.adjust_hold_duration(-0.25)
+            self._state.set_message(f"{label} diubah menjadi {val:.2f} detik.")
         elif action == HotkeyAction.INCREASE_HOLD_DURATION:
-            val = self._state.adjust_hold_duration(+0.25)
-            self._state.set_message(f"Hold Duration diubah menjadi {val:.2f} detik.")
+            label, val = self._state.adjust_hold_duration(+0.25)
+            self._state.set_message(f"{label} diubah menjadi {val:.2f} detik.")
         elif action == HotkeyAction.TOGGLE_REEL_MODE:
             mode = self._state.toggle_reel_mode()
             label = "HOLD (Klik Tahan)" if mode == ReelMode.HOLD else "RAPID CLICK (Klik Cepat)"
@@ -234,7 +246,10 @@ class BotOrchestrator:
 
     def _telemetry_loop(self) -> None:
         while not self.stop_event.is_set():
-            self.poll_screen_telemetry_once()
+            # When running in adaptive mode, FishingCycleRunner already runs high-speed ROI OCR
+            cfg = self._state.get_config_copy()
+            if not self._state.is_active() or cfg.timing_mode == TimingMode.FIXED:
+                self.poll_screen_telemetry_once()
             self._sleeper(self.TELEMETRY_SCAN_INTERVAL_SEC)
 
     def run(self) -> None:

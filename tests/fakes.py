@@ -151,21 +151,70 @@ class FakeRenderer:
 
 
 class FakeScreenTelemetry:
-    """In-memory ScreenTelemetryPort returning pre-configured OCR lines."""
+    """In-memory ScreenTelemetryPort returning static or scripted sequences of OCR lines."""
 
-    def __init__(self, lines: Optional[list[OcrLine]] = None) -> None:
+    def __init__(
+        self,
+        lines: Optional[list[OcrLine]] = None,
+        scripted: Optional[Callable[[float, Optional[tuple[float, float, float, float]]], Optional[list[OcrLine]]]] = None,
+        clock: Optional[FakeClock] = None,
+    ) -> None:
         self.lines = lines
+        self.scripted = scripted
+        self.clock = clock
         self.closed = False
+        self.calls: list[Optional[tuple[float, float, float, float]]] = []
 
     @property
     def is_ready(self) -> bool:
         return True
 
-    def capture_ocr_lines(self, game: GameWindowInfo) -> Optional[list[OcrLine]]:
+    @property
+    def last_latency_ms(self) -> float:
+        return 32.5
+
+    def capture_ocr_lines(
+        self,
+        game: GameWindowInfo,
+        region: Optional[tuple[float, float, float, float]] = None,
+    ) -> Optional[list[OcrLine]]:
+        self.calls.append(region)
+        if self.scripted is not None:
+            now = self.clock.now if self.clock is not None else 0.0
+            return self.scripted(now, region)
         return self.lines
 
     def close(self) -> None:
         self.closed = True
+
+
+class FakeVision:
+    """In-memory VisionPort returning scripted bobber patches and window thumbnails."""
+
+    def __init__(
+        self,
+        bobber_fn: Optional[Callable[[float], object]] = None,
+        thumb_fn: Optional[Callable[[float], object]] = None,
+        clock: Optional[FakeClock] = None,
+    ) -> None:
+        self.bobber_fn = bobber_fn
+        self.thumb_fn = thumb_fn
+        self.clock = clock
+
+    def capture_bobber_patch(self, game: GameWindowInfo, aim: Point, radius: int = 75) -> Optional[object]:
+        if self.bobber_fn is None:
+            return None
+        return self.bobber_fn(self.clock.now if self.clock else 0.0)
+
+    def capture_window_thumb(self, game: GameWindowInfo, size: tuple[int, int] = (160, 90)) -> Optional[object]:
+        if self.thumb_fn is None:
+            return None
+        return self.thumb_fn(self.clock.now if self.clock else 0.0)
+
+    def frame_diff_stats(self, frame_a: object, frame_b: object) -> tuple[float, float]:
+        from fishinc_bot.infrastructure.win32.vision import compute_frame_diff_stats
+
+        return compute_frame_diff_stats(frame_a, frame_b)
 
 
 class FakeOverlay:

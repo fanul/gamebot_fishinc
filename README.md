@@ -12,16 +12,14 @@ Bot memancing otomatis berbasis **CMD** + **HUD Overlay Transparan (Click-Throug
 3. Arahkan kursor mouse ke titik air tempat ingin memancing di **Fishing Inc**, lalu tekan **`SPACE`**.
 4. *(Opsional)* Saat panel **Summary** muncul pertama kali, arahkan mouse ke tombol **Next Day** dan tekan **`F7`** untuk mengunci koordinatnya (atau biarkan **OCR Auto-Detect** menemukan tombol **Next Day** secara otomatis).
 
-## Alur Memancing & Siklus Harian (4x Quota → Summary → Next Day)
+## Alur Memancing Adaptif 6-Langkah (Vision + Fast OCR)
 
-1. **Cast:** Klik kiri pada koordinat air target.
-2. **Wait Bite (`1.00s`):** Menunggu ikan menyambar (default `1.0` detik).
-3. **Hook:** Klik kiri cepat untuk mengaitkan ikan + jeda `0.10s`.
-4. **Hold Reel (`3.00s`):** Klik kiri **tahan** untuk mengisi gauge reel (atau mode **Rapid Click** via `F5`), sembari melacak **Kondisi Reel** dan **Max Reel**.
-5. **Quota Check (`4/4`):** Setelah siklus mencapai quota harian (default **4x**, sinkron otomatis dengan quota di tengah layar via OCR) atau panel **Summary** terdeteksi:
-   - **Wait Summary (`1.20s`):** Menunggu animasi panel Summary tampil penuh.
-   - **Click Next Day:** Klik tombol **Next Day** (prioritas: **OCR Bounding Box** → **Pin `F7`** → **Fallback 50%, 78%**).
-   - **Next Day Cooldown (`1.00s`):** Reset quota ke `0/4`, tambah `Day #`, dan langsung lanjut memancing!
+1. **Idle Waiting to Cast:** Menangkap referensi kolam idle (`160×90` in-memory) & cek guard Summary agar tidak salah klik.
+2. **Cast Waiting to Bite (Dinamis):** Setelah cast & jeda settle `0.35s`, bot memantau **gerakan/splash kail @ ~28 Hz** (`numpy` + GDI32 ~2ms) dan **Fast ROI OCR** (~30–50ms) sehingga langsung mendeteksi gigitan baik cepat (`0.6s`) maupun lambat (`3.0s+`).
+3. **Bite Click:** Langsung klik kiri hook begitu gigitan terdeteksi.
+4. **Reel Hold (Dinamis sesuai ukuran ikan):** Menahan klik kiri (min `0.70s`, max `7.00s` untuk ikan besar/Legendary) dan langsung melepas begitu **Fast OCR** mendeteksi tangkapan/perubahan quota/Summary **atau** layar kembali ke tampilan kolam idle — diulang sampai quota cast habis (default **4x**).
+5. **Summary Dashboard Wait (Fast OCR):** Begitu quota habis, bot memantau panel Summary secara aktif lewat Fast OCR sampai tombol **Next Day** muncul.
+6. **Next Day Click + Verifikasi:** Klik tombol **Next Day** (prioritas: **Bounding Box OCR** → **Pin `F7`** → **Fallback 50%, 78%**), lalu memverifikasi lewat Fast OCR bahwa panel Summary benar-benar tertutup (otomatis retry jika klik pertama meleset) sebelum kembali ke langkah 1.
 
 ## Telemetri Live (HUD Overlay Click-Through & CMD Dashboard)
 
@@ -38,22 +36,27 @@ Overlay transparan (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_N
 | Tombol | Fungsi |
 |---|---|
 | **`SPACE`** | **Toggle ON / OFF bot** (otomatis mencegah Space bocor ke game) |
+| **`INSERT`** | Ganti mode timing: **ADAPTIVE (Vision + Fast OCR)** ↔ **FIXED (Timer Tetap)** |
 | **`F6`** | Tampilkan / sembunyikan **HUD Overlay Transparan** |
 | **`F7`** | Kunci koordinat tombol **Next Day** di posisi kursor saat ini (relatif terhadap jendela game) |
 | **`F11`** | Toggle **Show Posisi Next Day** (menampilkan crosshair target transparan di koordinat tombol Next Day: hijau = aktif OCR/Pin F7, kuning = default, merah = nonaktif) |
 | **`F8`** | Kunci koordinat spot memancing di posisi kursor saat ini |
 | **`F9`** | Lepas kunci spot memancing (mode auto-kursor saat tekan `SPACE`) |
-| **`F1` / `F2`** | Kurangi / tambah **Bite Delay** (`-0.1s` / `+0.1s`) |
-| **`F3` / `F4`** | Kurangi / tambah **Hold Duration** (`-0.25s` / `+0.25s`) |
+| **`F1` / `F2`** | Kurangi / tambah **Max Bite Wait** (`ADAPTIVE`) atau **Bite Delay** (`FIXED`) secara live |
+| **`F3` / `F4`** | Kurangi / tambah **Max Reel Hold** (`ADAPTIVE`) atau **Hold Duration** (`FIXED`) secara live |
 | **`F5`** | Ganti mode reel: **HOLD (Klik Tahan)** ↔ **RAPID CLICK** |
 | **`F10`** | Keluar bot dengan aman (atau `Ctrl+C`) |
 
 ## Opsi CLI
 
 ```cmd
-python bot.py --bite 1.0 --hold 3.0 --quota 4 --summary-delay 1.2 --next-day-delay 1.0
+python bot.py --timing adaptive --bite-max 4.5 --hold-max 7.0 --quota 4 --show-next-day
 ```
 
+- `--timing adaptive|fixed` : Pilih deteksi dinamis Vision+Fast OCR (`adaptive`, default) atau timer tetap (`fixed`)
+- `--bite-max S` : Batas maksimal tunggu gigitan di mode adaptive (default `4.5`)
+- `--hold-max S` : Batas maksimal tahan reel untuk ikan besar di mode adaptive (default `7.0`)
+- `--sensitivity X` : Sensitivitas deteksi splash/gerakan gigitan (default `2.6`, makin kecil makin sensitif)
 - `--quota N` : Target siklus per hari sebelum Summary/Next Day (default `4`)
 - `--summary-delay S` : Jeda sebelum klik Next Day saat panel Summary muncul (default `1.2`)
 - `--next-day-delay S` : Jeda transisi setelah klik Next Day (default `1.0`)

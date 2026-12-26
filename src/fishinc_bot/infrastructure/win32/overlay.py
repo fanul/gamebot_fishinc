@@ -6,7 +6,7 @@ import threading
 import tkinter as tk
 from typing import Optional
 
-from fishinc_bot.domain.enums import ReelMode, ReelStatus
+from fishinc_bot.domain.enums import ReelMode, ReelStatus, TimingMode
 from fishinc_bot.domain.models import BotSnapshot
 from fishinc_bot.domain.telemetry_parser import format_currency
 from fishinc_bot.infrastructure.win32.next_day_marker import (
@@ -121,6 +121,7 @@ class TkHudOverlay:
         rows = [
             ("Aktivitas", "activity", FG_LIGHT),
             ("Progress", "progress", ACCENT_CYAN),
+            ("Vision/OCR", "sensor", ACCENT_CYAN),
             ("Keuangan", "money", ACCENT_GOLD),
             ("Quota / Day", "quota", ACCENT_GREEN),
             ("Kondisi Reel", "reel", ACCENT_PURPLE),
@@ -211,6 +212,12 @@ class TkHudOverlay:
         bar = "[" + "#" * filled + "-" * (14 - filled) + "]"
         self._vars["progress"].set(f"{bar} {snap.phase_remaining:.1f}s" if snap.active else "[--------------] 0.0s")
 
+        eng = "ADAPTIVE" if cfg.timing_mode == TimingMode.ADAPTIVE else "FIXED"
+        lat = f" {tel.ocr_latency_ms:.0f}ms" if tel.ocr_latency_ms > 0 else ""
+        self._vars["sensor"].set(
+            f"{eng}{lat} | {tel.screen_state.value} | B:{tel.last_bite_sec:.1f}s/{tel.bite_trigger_source}"
+        )
+
         delta_str = f" ({format_currency(tel.money_delta)})" if tel.money_delta != 0 else ""
         ocr_tag = "" if tel.ocr_active else " [OCR off]"
         self._vars["money"].set(f"{tel.money_text}{delta_str}{ocr_tag}")
@@ -222,7 +229,7 @@ class TkHudOverlay:
         reel_pct = f"{tel.reel_fill_pct:.0f}%" if tel.reel_status in (ReelStatus.REELING, ReelStatus.MAX_REEL) else ""
         self._vars["reel"].set(f"{tel.reel_status.value} [{mode}] {reel_pct}".strip())
         self._vars["max_reel"].set(
-            f"{tel.reel_elapsed:.2f}s / {tel.reel_target:.2f}s (Max:{tel.max_reel_recorded:.2f}s)"
+            f"{tel.reel_elapsed:.2f}s (Last:{tel.last_reel_sec:.2f}s {tel.reel_stop_source} | Max:{tel.max_reel_recorded:.2f}s)"
         )
 
         rate = (tel.total_caught / (snap.active_seconds / 3600.0)) if snap.active_seconds >= 10 else 0.0
@@ -236,11 +243,16 @@ class TkHudOverlay:
             self._next_day_label.configure(fg=nd_color)
 
         marker_tag = "ON" if snap.show_next_day_marker else "OFF"
-        self._vars["ft_timing"].set(
-            f"[F1/F2] Bite:{cfg.bite_delay:.2f}s (-/+0.1) | [F3/F4] Hold:{cfg.hold_duration:.2f}s (-/+0.25)"
-        )
+        if cfg.timing_mode == TimingMode.ADAPTIVE:
+            self._vars["ft_timing"].set(
+                f"[F1/F2] MaxBite:{cfg.bite_max_wait:.2f}s | [F3/F4] MaxHold:{cfg.hold_max_duration:.2f}s"
+            )
+        else:
+            self._vars["ft_timing"].set(
+                f"[F1/F2] Bite:{cfg.bite_delay:.2f}s (-/+0.1) | [F3/F4] Hold:{cfg.hold_duration:.2f}s (-/+0.25)"
+            )
         self._vars["ft_mode"].set(
-            f"[F5] Mode:{mode} | [F7] Pin NextDay | [F11] Show NextDay:{marker_tag}"
+            f"[INS] {eng} | [F5] {mode} | [F7] PinND | [F11] ShowND:{marker_tag}"
         )
         self._vars["ft_controls"].set(
             "[SPACE] ON/OFF | [F6] HUD | [F8/F9] Pin/Unpin Spot | [F10] Exit"

@@ -1,11 +1,18 @@
-"""Domain value objects, configuration models, and runtime snapshots."""
+"""Domain value objects, adaptive configuration models, and runtime snapshots."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from fishinc_bot.domain.enums import FishingPhase, MessageLevel, ReelMode, ReelStatus
+from fishinc_bot.domain.enums import (
+    FishingPhase,
+    MessageLevel,
+    ReelMode,
+    ReelStatus,
+    ScreenState,
+    TimingMode,
+)
 
 
 @dataclass(frozen=True)
@@ -111,22 +118,35 @@ class TelemetrySnapshot:
     summary_visible: bool = False
     next_day_source: str = "DEFAULT"
     ocr_active: bool = False
+    ocr_latency_ms: float = 0.0
+    screen_state: ScreenState = ScreenState.UNKNOWN
+    last_bite_sec: float = 0.0
+    bite_trigger_source: str = "--"
+    last_reel_sec: float = 0.0
+    reel_stop_source: str = "--"
 
 
 @dataclass
 class BotConfig:
-    """Persistent user-tunable timing, quota, and coordinate configuration."""
+    """Persistent user-tunable adaptive vision, timing, quota, and coordinate config."""
 
+    timing_mode: TimingMode = TimingMode.ADAPTIVE
     bite_delay: float = 1.0
-    hook_to_hold_delay: float = 0.10
+    bite_min_delay: float = 0.35
+    bite_max_wait: float = 4.5
+    bite_sensitivity: float = 2.6
+    hook_to_hold_delay: float = 0.08
     hold_duration: float = 3.0
-    cycle_delay: float = 0.5
+    hold_min_duration: float = 0.70
+    hold_max_duration: float = 7.0
+    cycle_delay: float = 0.35
     day_quota: int = 4
-    summary_delay: float = 1.2
-    next_day_delay: float = 1.0
+    summary_delay: float = 0.8
+    summary_max_wait: float = 4.0
+    next_day_delay: float = 0.65
     auto_next_day: bool = True
     reel_mode: ReelMode = ReelMode.HOLD
-    rapid_interval: float = 0.06
+    rapid_interval: float = 0.055
     jitter: int = 0
     locked: bool = False
     abs_pos: Optional[Point] = None
@@ -138,26 +158,41 @@ class BotConfig:
     def normalize(self) -> "BotConfig":
         """Clamp numeric fields into safe operating bounds."""
         self.bite_delay = round(max(0.1, min(10.0, float(self.bite_delay))), 2)
+        self.bite_min_delay = round(max(0.15, min(3.0, float(self.bite_min_delay))), 2)
+        self.bite_max_wait = round(max(self.bite_min_delay + 0.3, min(12.0, float(self.bite_max_wait))), 2)
+        self.bite_sensitivity = round(max(1.3, min(8.0, float(self.bite_sensitivity))), 2)
         self.hook_to_hold_delay = round(max(0.03, min(2.0, float(self.hook_to_hold_delay))), 2)
         self.hold_duration = round(max(0.25, min(15.0, float(self.hold_duration))), 2)
+        self.hold_min_duration = round(max(0.25, min(5.0, float(self.hold_min_duration))), 2)
+        self.hold_max_duration = round(max(self.hold_min_duration + 0.5, min(18.0, float(self.hold_max_duration))), 2)
         self.cycle_delay = round(max(0.1, min(10.0, float(self.cycle_delay))), 2)
         self.day_quota = max(1, min(25, int(self.day_quota)))
         self.summary_delay = round(max(0.2, min(10.0, float(self.summary_delay))), 2)
+        self.summary_max_wait = round(max(0.8, min(12.0, float(self.summary_max_wait))), 2)
         self.next_day_delay = round(max(0.2, min(10.0, float(self.next_day_delay))), 2)
         self.rapid_interval = round(max(0.03, min(0.5, float(self.rapid_interval))), 3)
         self.jitter = max(0, min(50, int(self.jitter)))
         if not isinstance(self.reel_mode, ReelMode):
             self.reel_mode = ReelMode.from_raw(str(self.reel_mode))
+        if not isinstance(self.timing_mode, TimingMode):
+            self.timing_mode = TimingMode.from_raw(str(self.timing_mode))
         return self
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "timing_mode": self.timing_mode.value,
             "bite_delay": self.bite_delay,
+            "bite_min_delay": self.bite_min_delay,
+            "bite_max_wait": self.bite_max_wait,
+            "bite_sensitivity": self.bite_sensitivity,
             "hook_to_hold_delay": self.hook_to_hold_delay,
             "hold_duration": self.hold_duration,
+            "hold_min_duration": self.hold_min_duration,
+            "hold_max_duration": self.hold_max_duration,
             "cycle_delay": self.cycle_delay,
             "day_quota": self.day_quota,
             "summary_delay": self.summary_delay,
+            "summary_max_wait": self.summary_max_wait,
             "next_day_delay": self.next_day_delay,
             "auto_next_day": self.auto_next_day,
             "reel_mode": self.reel_mode.value,
@@ -174,16 +209,23 @@ class BotConfig:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "BotConfig":
         cfg = cls(
+            timing_mode=TimingMode.from_raw(data.get("timing_mode")),
             bite_delay=data.get("bite_delay", 1.0),
-            hook_to_hold_delay=data.get("hook_to_hold_delay", 0.10),
+            bite_min_delay=data.get("bite_min_delay", 0.35),
+            bite_max_wait=data.get("bite_max_wait", 4.5),
+            bite_sensitivity=data.get("bite_sensitivity", 2.6),
+            hook_to_hold_delay=data.get("hook_to_hold_delay", 0.08),
             hold_duration=data.get("hold_duration", 3.0),
-            cycle_delay=data.get("cycle_delay", 0.5),
+            hold_min_duration=data.get("hold_min_duration", 0.70),
+            hold_max_duration=data.get("hold_max_duration", 7.0),
+            cycle_delay=data.get("cycle_delay", 0.35),
             day_quota=data.get("day_quota", 4),
-            summary_delay=data.get("summary_delay", 1.2),
-            next_day_delay=data.get("next_day_delay", 1.0),
+            summary_delay=data.get("summary_delay", 0.8),
+            summary_max_wait=data.get("summary_max_wait", 4.0),
+            next_day_delay=data.get("next_day_delay", 0.65),
             auto_next_day=bool(data.get("auto_next_day", True)),
             reel_mode=ReelMode.from_raw(data.get("reel_mode")),
-            rapid_interval=data.get("rapid_interval", 0.06),
+            rapid_interval=data.get("rapid_interval", 0.055),
             jitter=data.get("jitter", 0),
             locked=bool(data.get("locked", False)),
             abs_pos=Point.from_raw(data.get("abs_pos")),

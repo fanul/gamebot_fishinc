@@ -130,10 +130,15 @@ class TestBotOrchestrator(unittest.TestCase):
         self.assertEqual(snap.telemetry.next_day_source, "OCR")
 
         rendered = AnsiDashboardRenderer(ansi_enabled=False).format_snapshot(snap)
-        self.assertIn("FISHING INC - ENTERPRISE AUTO BOT", rendered)
+        self.assertIn("FISHING INC - ADAPTIVE AUTO BOT", rendered)
         self.assertIn("$3,450", rendered)
         self.assertIn("2/4", rendered)
         self.assertIn("RAPID CLICK", rendered)
+
+        orch.handle_action(HotkeyAction.TOGGLE_TIMING_MODE)
+        self.assertEqual(repo.stored.timing_mode.value, "fixed")
+        orch.handle_action(HotkeyAction.TOGGLE_TIMING_MODE)
+        self.assertEqual(repo.stored.timing_mode.value, "adaptive")
 
     def test_f11_toggles_next_day_marker_and_status_descriptor(self) -> None:
         from fishinc_bot.infrastructure.win32.next_day_marker import (

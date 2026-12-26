@@ -27,6 +27,7 @@ LLKHF_INJECTED = 0x10
 
 # Virtual Key Codes
 VK_SPACE = 0x20
+VK_INSERT = 0x2D
 VK_F1 = 0x70
 VK_F2 = 0x71
 VK_F3 = 0x72
